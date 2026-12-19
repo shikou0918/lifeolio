@@ -36,3 +36,7 @@ Kindleを開くだけで本全体を自動取得する仕様ではありませ�
 ## 開発状況
 
 企画・初期構成の整理段階です。アプリ本体は未実装です。
+
+## 仕様駆動開発
+
+GitHub Spec Kit v1.5.1のCodex統合を使用します。全体の[要件定義](docs/requirements.md)と[概要設計](docs/overview-design.md)は `docs/` に、機能別の仕様・計画・タスクは `specs/<feature>/` に置きます。[開発原則](.specify/memory/constitution.md)に沿って、`$speckit-specify`、`$speckit-plan`、`$speckit-tasks` の順で整理し、受け入れ条件に沿って実装と検証を進めます。
