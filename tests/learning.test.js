@@ -1,3 +1,4 @@
+import { isbn13 } from "../covers.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -106,7 +107,7 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
   const url = line.toString().trim().split(" ").at(-1);
   const browser = await chromium.launch({ channel: "chrome" });
   t.after(() => browser.close());
-  async function signin(email, register, width) {
+  async function openHome(width) {
     const p = await browser.newPage({
       viewport: { width, height: 844 },
       serviceWorkers: "block",
@@ -114,15 +115,11 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
     p.setDefaultTimeout(3500);
     p.on("pageerror", (e) => console.log(e.message));
     await p.goto(url);
-    await p.fill("[name=email]", email);
-    await p.fill("[name=password]", "fictional-password");
-    await p
-      .getByText(register ? "新規登録" : "ログイン", { exact: true })
-      .click();
-    await p.waitForSelector(".hero");
+    await p.waitForSelector(".shelves");
+    assert.equal(await p.locator("#login,[data-action=logout]").count(), 0);
     return p;
   }
-  const p = await signin("a@example.org", true, 1200);
+  const p = await openHome(1200);
   await p.click("[data-action=ask]");
   await p.click("#ask button");
   await p.click("[data-action=hit]");
@@ -153,7 +150,7 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
     await page.getByText("学習を記録しました。").waitFor();
   }
   await record(p, "no");
-  const mobile = await signin("a@example.org", false, 390);
+  const mobile = await openHome(390);
   await record(mobile, "yes");
   await mobile.getByText(/前回 ・|前回 .*もう一度/).waitFor();
   assert.ok(
@@ -162,6 +159,7 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
     ),
   );
   await p.click("[data-action=home]");
+  await p.click("[data-action=review]");
   await p.getByText("10 分", { exact: true }).waitFor();
   assert.deepEqual(await p.locator(".stats b").allTextContents(), [
     "2 回",
@@ -179,7 +177,73 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
   await p.click("#cards button");
   await p.getByText(/図を表示できません/).waitFor();
   assert.match(await p.locator(".prose").innerText(), /TTL/);
-  const other = await signin("b@example.org", true, 390);
+  await mobile.click("[data-action=home]");
+  await mobile.click('[data-layout="spines"]');
+  await mobile.reload();
+  await mobile.waitForSelector(".shelves.spines");
+  await mobile.click(".volume");
+  await mobile.click("aside a:nth-of-type(2)");
+  await mobile.getByText("この章のポイント").waitFor();
+  await mobile.click("[data-action=home]");
+  await mobile.click("[data-action=addBook]");
+  await mobile.fill("[name=title]", "試用の本");
+  const png = await mobile.locator("h1").screenshot();
+  await mobile.setInputFiles("#coverFile", {
+    name: "cover.png",
+    mimeType: "image/png",
+    buffer: png,
+  });
+  await mobile.click("#editor button.primary");
+  await mobile.click("#addChapter");
+  await mobile.fill("[name=title]", "通信の基礎");
+  await mobile.fill("[name=points]", "要点1\n要点2");
+  await mobile.click("#editor button.primary");
+  await mobile.click("#editChapter");
+  await mobile.fill("[name=points]", "修正した要点");
+  await mobile.click("#editor button.primary");
+  await mobile.getByText("修正した要点").waitFor();
+  await mobile.reload();
+  await mobile.getByText("修正した要点").waitFor();
+  await mobile.click("#chapterAsk");
+  await mobile.click("#ask button");
+  await mobile.click("#save button.primary");
+  await mobile.click("#backChapter");
+  await mobile.waitForSelector("article [data-open]");
+  await mobile.click("[data-action=home]");
+  await mobile.click('[data-layout="covers"]');
+  await mobile.reload();
+  await mobile.waitForSelector(".real-cover");
+  assert.ok(
+    await mobile.locator(".real-cover").evaluate((img) => img.naturalWidth > 0),
+  );
+  await mobile.click(".volume");
+  await mobile.getByText("修正した要点").waitFor();
+  assert.ok(
+    await mobile.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await mobile.click("summary");
+  const cover = await mobile.locator("h1").screenshot({ type: "jpeg" });
+  const image = "data:image/jpeg;base64," + cover.toString("base64");
+  await mobile.route("**/covers", (route) =>
+    route.fulfill({ json: { items: [{ title: "試用の本", image }] } }),
+  );
+  await mobile.click("#lookup");
+  await mobile.waitForSelector(".matches [aria-pressed=true]");
+  await mobile.click("#coverEdit .primary");
+  await mobile.waitForSelector(".real-cover");
+  await mobile.click("[data-action=addBook]");
+  await mobile.fill("#lookupQuery", "9784873117584");
+  await mobile.click("#lookup");
+  await mobile.waitForSelector(".matches [aria-pressed=true]");
+  assert.equal(await mobile.inputValue("[name=title]"), "試用の本");
+  await mobile.click("#editor .primary");
+  await mobile.waitForSelector("#addChapter");
+  await mobile.click("[data-action=home]");
+  await mobile.waitForSelector(".real-cover");
+  assert.equal(await mobile.locator(".real-cover").count(), 2);
+  const other = await openHome(390);
   await other.route("**/config", (route) =>
     route.fulfill({ json: { signed: true, ai: true, cloud: true } }),
   );
@@ -207,14 +271,37 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
   );
   await other.click("#ask button");
   await other.waitForSelector("#save");
-  assert.deepEqual(
-    await other.evaluate(() =>
-      fetch("/list", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-      }).then((r) => r.json()),
-    ),
-    [],
-  );
+});
+test("Supabase は未ログイン時に学習記録へのアクセスを拒否", async (t) => {
+  const server = spawn(process.execPath, ["server.js"], {
+    env: {
+      PATH: process.env.PATH,
+      PORT: "0",
+      SUPABASE_URL: "https://example.invalid",
+      SUPABASE_PUBLISHABLE_KEY: "stub",
+    },
+  });
+  t.after(() => server.kill());
+  const [line] = await once(server.stdout, "data");
+  const url = line.toString().trim().split(" ").at(-1);
+  assert.equal((await (await fetch(url + "/config")).json()).signed, false);
+  for (const endpoint of ["/list", "/save"]) {
+    assert.equal(
+      (
+        await fetch(url + endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        })
+      ).status,
+      401,
+    );
+  }
+});
+
+test("ISBN-10・13とチェックディジット", () => {
+  assert.equal(isbn13("ISBN-10: 0-306-40615-2"), "9780306406157");
+  assert.equal(isbn13("９７８－４－８７３１１－７５８－４"), "9784873117584");
+  assert.equal(isbn13("9784873117585"), false);
+  assert.equal(isbn13("吾輩は猫である"), null);
 });

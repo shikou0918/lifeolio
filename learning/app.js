@@ -1,4 +1,14 @@
-import { day, source, sample, path, due, answers, summary } from "./model.js";
+import { examples } from "./examples.js";
+import {
+  coverOK,
+  day,
+  source,
+  sample,
+  path,
+  due,
+  answers,
+  summary,
+} from "./model.js";
 const $ = (s) => document.querySelector(s),
   view = $("#view"),
   nav = $("#nav");
@@ -42,9 +52,9 @@ function screen(html) {
 }
 function login() {
   screen(`<div class="card"><div class="tag">LEARNING</div><h1>今日の疑問を、明日の理解に。</h1>
- <p>${config.cloud ? "Supabase の登録済みアカウントを使用します。" : "ローカル試用専用です。架空のメールと専用パスワードで新規登録してください。"}</p>
+ <p>Supabase の登録済みアカウントを使用します。</p>
  <form id="login"><label>メールアドレス<input required type="email" name="email" autocomplete="username"></label><label>パスワード（8文字以上）<input type="password" name="password" required minlength="8" autocomplete="current-password"></label>
- <div class="row"><button class="primary">ログイン</button>${config.cloud ? "" : '<button value="register">新規登録</button>'}</div></form></div>`);
+ <div class="row"><button class="primary">ログイン</button></div></form></div>`);
 }
 const lessons = () =>
   rows.filter((x) => x.kind === "lesson").sort((a, b) => b.time - a.time);
@@ -62,7 +72,300 @@ function cards(items) {
     "</div>"
   );
 }
-function home() {
+const coverPicker =
+  '<div class="lookup"><label>表紙を探す<input id="lookupQuery" maxlength="150" placeholder="書名または ISBN"></label><button type="button" id="lookup">表紙を検索</button><small>検索時に書名または ISBN を Open Library に送信します。</small><div id="choices" role="status"></div></div><label>表紙画像（任意）<input type="file" id="coverFile" accept="image/jpeg,image/png,image/webp"></label><small>JPEG・PNG・WebP、10 MB まで。縮小した画像を本と同じ保存先に記録します。</small>';
+function bindLookup(title = "") {
+  const query = $("#lookupQuery"),
+    file = $("#coverFile"),
+    choices = $("#choices"),
+    button = $("#lookup"),
+    name = $("#editor [name=title]");
+  query.value = title;
+  if (name) query.placeholder = "空欄の場合は上の書名で検索";
+  let version = 0;
+  const clear = () => {
+    version++;
+    choices.replaceChildren();
+    delete file.dataset.selected;
+  };
+  query.oninput = clear;
+  file.onchange = clear;
+  query.onkeydown = (e) => {
+    if (e.key === "Enter" && !e.isComposing) {
+      e.preventDefault();
+      button.click();
+    }
+  };
+  button.onclick = async () => {
+    const text = query.value.trim() || name?.value.trim() || "";
+    clear();
+    if (!text) {
+      choices.textContent = "書名または ISBN を入力してください。";
+      return;
+    }
+    const request = version;
+    button.disabled = true;
+    choices.textContent = "表紙を検索しています…";
+    try {
+      const { items, invalid } = await api("covers", { query: text });
+      if (request !== version) return;
+      if (invalid) {
+        choices.textContent = "ISBN の数字を確認してください。";
+        return;
+      }
+      if (!items.length) {
+        choices.textContent =
+          "表紙が見つかりません。別の書名や ISBN、画像ファイルをお試しください。";
+        return;
+      }
+      choices.innerHTML =
+        '<p>使う表紙を選択してください。</p><div class="matches"></div>';
+      const grid = choices.querySelector(".matches");
+      for (const item of items) {
+        const option = document.createElement("button");
+        option.type = "button";
+        option.setAttribute("aria-pressed", "false");
+        const img = document.createElement("img");
+        img.src = item.image;
+        img.alt = "";
+        option.append(
+          img,
+          document.createTextNode(
+            [item.title || item.isbn, item.author].filter(Boolean).join(" ／ "),
+          ),
+        );
+        option.onclick = () => {
+          file.value = "";
+          file.dataset.selected = item.image;
+          for (const el of grid.children)
+            el.setAttribute("aria-pressed", String(el === option));
+          if (
+            name &&
+            item.title &&
+            (!name.value.trim() || (name.value.trim() === text && item.isbn))
+          )
+            name.value = item.title;
+          choices.querySelector("p").textContent =
+            "表紙を選択しました。書名を確認して保存してください。";
+        };
+        grid.append(option);
+      }
+      if (items.length === 1) grid.firstChild.click();
+    } catch {
+      choices.textContent =
+        "表紙を取得できませんでした。時間をおいて再検索するか画像を選んでください。";
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+async function readCover() {
+  if ($("#lookup")?.disabled)
+    throw Error("表紙の検索が終わるまでお待ちください。");
+  const input = $("#coverFile");
+  const file = input?.dataset.selected
+    ? new Blob(
+        [
+          Uint8Array.from(atob(input.dataset.selected.split(",")[1]), (c) =>
+            c.charCodeAt(0),
+          ),
+        ],
+        { type: "image/jpeg" },
+      )
+    : input?.files[0];
+  if (!file) return;
+  if (
+    !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
+    file.size > 10 * 1024 * 1024
+  )
+    throw Error("10 MB 以下の JPEG・PNG・WebP を選んでください。");
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw Error("画像を開けません。別の画像を選んでください。");
+  });
+  try {
+    const canvas = document.createElement("canvas");
+    for (const size of [720, 540, 400, 300, 200]) {
+      const ratio = Math.min(1, size / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * ratio));
+      canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const data = canvas.toDataURL("image/jpeg", 0.86);
+      if (coverOK(data)) return data;
+    }
+    throw Error("画像を縮小できませんでした。");
+  } finally {
+    bitmap.close();
+  }
+}
+function library() {
+  const ordered = rows.slice().sort((a, b) => a.time - b.time);
+  const books = ordered
+    .filter((x) => x.kind === "book")
+    .map((b) => ({
+      ...b,
+      cover:
+        ordered.findLast((x) => x.kind === "cover" && x.parent === b.id)
+          ?.cover ?? b.cover,
+      chapters: ordered
+        .filter((c) => c.kind === "chapter" && c.parent === b.id)
+        .map((c) => {
+          const change =
+            ordered.findLast(
+              (r) => r.kind === "revision" && r.parent === c.id,
+            ) || c;
+          return {
+            ...c,
+            title: change.title,
+            points: change.points.split("\n").filter((t) => t.trim()),
+            items: lessons().filter((x) => x.chapter === c.id),
+          };
+        }),
+    }));
+  for (const item of lessons().filter((x) => x.book.trim() && !x.chapter)) {
+    let book = books.find((b) => b.title === item.book);
+    if (!book) {
+      book = {
+        id: "saved-" + item.id,
+        title: item.book,
+        chapters: [],
+        derived: true,
+      };
+      books.push(book);
+    }
+    book.chapters.push({
+      id: item.id,
+      title: item.theme,
+      points: [item.body.split("。")[0]],
+      items: [item],
+      derived: true,
+    });
+  }
+  return books;
+}
+function shelf() {
+  const books = library();
+  const list = books.length ? books : examples;
+  const loose = lessons().filter((x) => !x.book.trim() && !x.chapter);
+  screen(`<div class="shelf-head"><div><div class="tag">MY LIBRARY</div><h1>読んでいる本</h1></div><button class="primary" data-action="addBook">＋ 本を追加</button></div>
+ <div class="shelf-tools"><small>${books.length ? "全" : "サンプル "}${list.length}冊</small>
+ <div role="group" aria-label="本の並べ方"><button data-layout="covers">表紙</button><button data-layout="spines">背表紙</button></div></div>
+ <div class="shelves">${list
+   .map(
+     (
+       b,
+       i,
+     ) => `<a class="volume tone${i % 4}" href="#book/${esc(b.id)}" title="${esc(b.title)}" aria-label="${esc(b.title)} ・ ${b.chapters.length}章">
+ <div class="jacket"><small>LIFEOLIO</small><strong>${esc(b.title)}</strong><span aria-hidden="true"></span><em>${b.chapters.length}章</em>${coverOK(b.cover) ? `<img class="real-cover" alt="" src="${b.cover}">` : ""}</div></a>`,
+   )
+   .join("")}</div>
+ ${loose.length ? '<h2>書名のない教材</h2><div id="cards">' + cards(loose) + "</div>" : ""}`);
+  const layout = (value) => {
+    $(".shelves").classList.toggle("spines", value === "spines");
+    for (const button of view.querySelectorAll("[data-layout]")) {
+      button.setAttribute(
+        "aria-pressed",
+        String(button.dataset.layout === value),
+      );
+    }
+  };
+  layout(localStorage.getItem("book-layout") || "covers");
+  for (const button of view.querySelectorAll("[data-layout]"))
+    button.onclick = () => {
+      layout(button.dataset.layout);
+      localStorage.setItem("book-layout", button.dataset.layout);
+    };
+}
+function route() {
+  const [page, id, index] = location.hash.slice(1).split("/");
+  if (page === "review") return review();
+  if (page !== "book") return shelf();
+  const book =
+    library().find((b) => b.id === id) || examples.find((b) => b.id === id);
+  if (!book) return shelf();
+  const chapters = book.chapters;
+  const chosen =
+    chapters.find((c) => c.id === index) ||
+    chapters[Number(index || 0)] ||
+    chapters[0];
+  const demo = examples.includes(book);
+  const base = "#book/" + esc(book.id);
+  screen(`<a class="back" href="#shelf">← 本棚</a><h1>${esc(book.title)}</h1>
+ ${!demo && !book.derived ? `<details><summary>表紙を${book.cover ? "変更" : "設定"}</summary><form id="coverEdit">${coverPicker}<div class="row"><button class="primary">表紙を保存</button>${book.cover ? '<button value="reset">標準の装丁に戻す</button>' : ""}</div></form></details>` : ""}
+ <div class="reader"><aside><h2>目次</h2>${chapters.map((c, i) => `<a href="${base}/${esc(c.id ?? i)}" ${c === chosen ? 'aria-current="page"' : ""}><small>第${i + 1}章</small>${esc(c.title)}</a>`).join("")}
+ ${!demo && !book.derived ? '<button id="addChapter">＋ 章を追加</button>' : ""}</aside>
+ <article class="card">${
+   chosen
+     ? `<div class="tag">${demo ? "サンプル ・ " : ""}第${chapters.indexOf(chosen) + 1}章</div><h2>${esc(chosen.title)}</h2>
+ ${chosen.summary ? `<p>${esc(chosen.summary)}</p>` : ""}
+ <h3>この章のポイント</h3><ol class="keypoints">${chosen.points.map((p) => "<li>" + esc(p) + "</li>").join("")}</ol>
+ ${chosen.hint ? `<p class="hint">${esc(chosen.hint)}</p>` : ""}
+ ${chosen.items?.length ? "<h3>関連教材</h3>" + cards(chosen.items) : ""}
+ ${!demo && !chosen.derived ? '<div class="row"><button id="editChapter">要点を編集</button><button class="primary" id="chapterAsk">この章で質問する</button></div>' : ""}`
+     : "<h2>最初の章を追加しましょう</h2><p>章のタイトルと覚えておきたいことを入力できます。</p>"
+ }</article></div>`);
+  if ($("#coverEdit")) bindLookup(book.title);
+  if ($("#coverEdit"))
+    $("#coverEdit").onsubmit = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const reset = e.submitter?.value === "reset",
+        form = e.target;
+      run(async () => {
+        const cover = reset ? "" : await readCover();
+        if (cover === undefined) throw Error("表紙画像を選んでください。");
+        await save(form, { kind: "cover", parent: book.id, cover });
+        go("shelf");
+      });
+    };
+  if ($("#addChapter")) $("#addChapter").onclick = () => editor(book);
+  if ($("#editChapter")) $("#editChapter").onclick = () => editor(book, chosen);
+  if ($("#chapterAsk")) $("#chapterAsk").onclick = () => ask(book, chosen);
+}
+function editor(book, chapter) {
+  screen(
+    `<div class="card"><a href="#shelf" id="cancel">← 戻る</a><h1>${book ? esc(book.title) : "本を追加"}</h1><form id="editor"><label>${book ? "章のタイトル" : "書名"}<input required name="title" maxlength="150" value="${esc(chapter?.title)}"></label>${book ? `<label>この章のポイント（1行に1つ）<textarea name="points" required rows="6" maxlength="5000">${esc(chapter?.points.join("\n"))}</textarea></label>` : coverPicker}<button class="primary">保存</button></form></div>`,
+  );
+  $("#cancel").onclick = (e) => {
+    e.preventDefault();
+    route();
+  };
+  if (!book) bindLookup();
+  $("#editor input").focus();
+  $("#editor").onsubmit = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const form = e.target;
+    run(async () => {
+      const values = Object.fromEntries(new FormData(form));
+      if (!values.title.trim() || (book && !values.points.trim()))
+        throw Error("空白だけでは登録できません。");
+      if (!book) values.cover = await readCover();
+      const saved = await save(form, {
+        ...values,
+        title: values.title.trim(),
+        kind: chapter ? "revision" : book ? "chapter" : "book",
+        parent: chapter?.id ?? book?.id,
+      });
+      go(
+        "book/" +
+          (book?.id ?? saved.id) +
+          (book ? "/" + (chapter?.id ?? saved.id) : ""),
+      );
+    });
+  };
+}
+function go(hash) {
+  if (location.hash === "#" + hash) route();
+  else location.hash = hash;
+}
+window.addEventListener("hashchange", () => {
+  if (config?.signed || nav.children.length) route();
+});
+
+function review() {
   const s = summary(rows),
     items = lessons();
   const pending = items
@@ -92,12 +395,21 @@ function home() {
         ),
       ));
 }
-function ask() {
+function ask(book, chapter) {
   screen(`<div class="card"><div class="tag">QUESTION</div><h1>新しい質問</h1>
  <p>${config.ai ? "AI には質問とメモだけを送信します。原著は参照しません。" : "AI 未接続 ・ 質問内容にかかわらず固定の DNS サンプルを表示します。"}</p>
  <form id="ask"><label>質問<textarea name="question" rows="2" maxlength="500" required>${config.ai ? "" : "DNS キャッシュはなぜ速い？"}</textarea></label>
  <details><summary>書名・参照位置・メモ（任意）</summary><label>書名<input name="book" maxlength="150"></label><div class="row"><label>位置の種類<select name="unit"><option value="">指定なし</option><option>ページ</option><option>位置No</option><option>％</option></select></label><label>値<input name="position" inputmode="decimal" maxlength="12"></label></div><label>メモ<textarea name="note" maxlength="2000"></textarea></label></details>
  <button class="primary">${config.ai ? "AI で教材を生成" : "DNS サンプルを試す"}</button></form><div id="preview"></div></div>`);
+  if (chapter) {
+    $("#ask").dataset.chapter = chapter.id;
+    $("#ask [name=book]").value = book.title;
+    $("#ask [name=book]").readOnly = true;
+    $("#ask").insertAdjacentHTML(
+      "afterbegin",
+      `<p>${esc(book.title)} › ${esc(chapter.title)}</p>`,
+    );
+  }
   $("#ask").oninput = () => $("#preview").replaceChildren();
 }
 function diagram(d, hit = false) {
@@ -126,7 +438,20 @@ function detail(x) {
          )
          .join("")
      : "まだ回答はありません。"
- }<button data-action="home">ホームへ</button></div>`);
+ }<button data-action="home">本棚へ</button></div>`);
+  if (x.chapter) {
+    const chapter = rows.find((c) => c.id === x.chapter);
+    if (chapter)
+      view.insertAdjacentHTML(
+        "afterbegin",
+        `<a href="#book/${esc(chapter.parent)}/${esc(chapter.id)}" id="backChapter">← 章に戻る</a>`,
+      );
+    if ($("#backChapter"))
+      $("#backChapter").onclick = (e) => {
+        e.preventDefault();
+        go("book/" + chapter.parent + "/" + chapter.id);
+      };
+  }
   current = x;
   diagram(x.diagram);
 }
@@ -145,8 +470,9 @@ async function refresh() {
   if (seq !== latest) return;
   rows = list;
   nav.innerHTML =
-    '<button data-action="home">ホーム</button><button data-action="ask">＋ 質問</button><button data-action="logout">ログアウト</button>';
-  home();
+    '<button data-action="home">本棚</button><button data-action="review">振り返り</button><button data-action="ask">＋ 質問</button>' +
+    (config.cloud ? '<button data-action="logout">ログアウト</button>' : "");
+  route();
 }
 async function run(fn) {
   if (busy) return;
@@ -173,11 +499,16 @@ document.addEventListener("click", (e) => {
       await api("logout");
       location.reload();
     }
-    if (action === "home") await refresh();
+    if (action === "home") {
+      history.pushState(null, "", "#shelf");
+      await refresh();
+    }
+    if (action === "review") go("review");
+    if (action === "addBook") editor();
     if (action === "ask") ask();
     if (action === "rest") {
       await save(button, { kind: "rest" });
-      home();
+      route();
     }
     if (["hit", "miss"].includes(action))
       diagram(current.diagram, action === "hit");
@@ -190,10 +521,7 @@ document.addEventListener("submit", (e) => {
   run(async () => {
     switch (form.id) {
       case "login":
-        await api("login", {
-          ...data,
-          register: e.submitter?.value === "register",
-        });
+        await api("login", data);
         await refresh();
         break;
       case "ask": {
@@ -206,6 +534,7 @@ document.addEventListener("submit", (e) => {
         current = {
           ...data,
           ...(config.ai ? await api("generate", data) : sample),
+          ...(form.dataset.chapter ? { chapter: form.dataset.chapter } : {}),
           kind: "lesson",
         };
         $("#preview").innerHTML =
@@ -249,7 +578,7 @@ document.addEventListener("submit", (e) => {
   });
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && $(".hero") && !busy) run(refresh);
+  if (!document.hidden && ($(".hero") || $(".shelves")) && !busy) run(refresh);
 });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
 run(async () => {

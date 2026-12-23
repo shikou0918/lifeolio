@@ -1,3 +1,4 @@
+import { searchCovers } from "./covers.js";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -23,6 +24,7 @@ const store =
 const sessions = new Map();
 const files = {
   "/": "learning/index.html",
+  "/examples.js": "learning/examples.js",
   "/app.js": "learning/app.js",
   "/model.js": "learning/model.js",
   "/style.css": "learning/style.css",
@@ -69,7 +71,7 @@ createServer(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'",
+    "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; object-src 'none'",
   );
   const send = (status, obj) => {
     res.writeHead(status, { "Content-Type": "application/json" });
@@ -93,7 +95,11 @@ createServer(async (req, res) => {
     }
     const sid = req.headers.cookie?.match(/(?:^|; )life=([a-f0-9-]+)/)?.[1];
     const session = sessions.get(sid);
-    const user = session?.expires > Date.now() ? session.user : null;
+    const user = url
+      ? session?.expires > Date.now()
+        ? session.user
+        : null
+      : store.owner;
     if (!url && !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host))
       return send(403, {});
     if (route === "/config")
@@ -111,10 +117,10 @@ createServer(async (req, res) => {
     req.setEncoding("utf8");
     for await (const chunk of req) {
       raw += chunk;
-      if (raw.length > 30000) return send(413, {});
+      if (raw.length > 82000) return send(413, {});
     }
     const input = JSON.parse(raw);
-    if (route === "/login") {
+    if (url && route === "/login") {
       if (
         !/^\S+@\S+\.\S+$/.test(input.email) ||
         typeof input.password !== "string" ||
@@ -132,7 +138,7 @@ createServer(async (req, res) => {
       const id = crypto.randomUUID();
       sessions.set(id, {
         user: auth,
-        expires: Date.now() + (url ? 3300000 : 86400000),
+        expires: Date.now() + 3300000,
       });
       res.setHeader(
         "Set-Cookie",
@@ -143,11 +149,20 @@ createServer(async (req, res) => {
       );
       return send(200, {});
     }
-    if (route === "/logout") {
+    if (url && route === "/logout") {
       sessions.delete(sid);
       return send(200, {});
     }
     if (!user) return send(401, {});
+    if (route === "/covers") {
+      if (
+        typeof input.query !== "string" ||
+        !input.query.trim() ||
+        input.query.length > 150
+      )
+        return send(400, {});
+      return send(200, await searchCovers(input.query.trim()));
+    }
     if (route === "/generate" && ai && source(input))
       return send(200, await generate(input));
     if (route === "/list") return send(200, await store.list(user));
@@ -156,6 +171,27 @@ createServer(async (req, res) => {
       if (
         input.kind === "study" &&
         !rows.some((x) => x.kind === "lesson" && x.id === input.parent)
+      )
+        return send(403, {});
+      if (
+        input.kind === "chapter" &&
+        !rows.some((x) => x.kind === "book" && x.id === input.parent)
+      )
+        return send(403, {});
+      if (
+        input.kind === "lesson" &&
+        input.chapter &&
+        !rows.some((x) => x.kind === "chapter" && x.id === input.chapter)
+      )
+        return send(403, {});
+      if (
+        input.kind === "revision" &&
+        !rows.some((x) => x.kind === "chapter" && x.id === input.parent)
+      )
+        return send(403, {});
+      if (
+        input.kind === "cover" &&
+        !rows.some((x) => x.kind === "book" && x.id === input.parent)
       )
         return send(403, {});
       await store.add(user, input);

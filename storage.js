@@ -1,28 +1,15 @@
 import { DatabaseSync } from "node:sqlite";
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
 export function local(file) {
   mkdirSync("data", { recursive: true });
   const db = new DatabaseSync(file);
   db.exec(
-    "CREATE TABLE IF NOT EXISTS accounts(email TEXT PRIMARY KEY,salt TEXT,hash BLOB); CREATE TABLE IF NOT EXISTS events(owner TEXT,id TEXT,payload TEXT,PRIMARY KEY(owner,id))",
+    "CREATE TABLE IF NOT EXISTS events(owner TEXT,id TEXT,payload TEXT,PRIMARY KEY(owner,id))",
   );
+  // 旧版で保存済みの所有者が1人なら、その記録を引き継ぐ。複数人の記録は混ぜない。
+  const owners = db.prepare("SELECT DISTINCT owner FROM events LIMIT 2").all();
   return {
-    async login({ email, password, register }) {
-      if (register) {
-        const salt = randomBytes(16).toString("hex");
-        if (
-          !db
-            .prepare("INSERT OR IGNORE INTO accounts VALUES(?,?,?)")
-            .run(email, salt, scryptSync(password, salt, 64)).changes
-        )
-          return null;
-      }
-      const a = db.prepare("SELECT * FROM accounts WHERE email=?").get(email);
-      return a && timingSafeEqual(a.hash, scryptSync(password, a.salt, 64))
-        ? email
-        : null;
-    },
+    owner: owners.length === 1 ? owners[0].owner : "local",
     async list(user) {
       return db
         .prepare("SELECT payload FROM events WHERE owner=?")

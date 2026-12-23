@@ -2,7 +2,7 @@
 
 **人生を、もっと豊かに。**
 
-Lifeolio は、お金・健康・学習の記録を日々の行動につなげる、Mac と iPhone 向けの個人用 Web アプリ（PWA）です。各分野は単独で使えます。ホームでは、今日やることや目標の進み具合を確認し、猫のサポートキャラクターと一緒に次の一歩を考えられるようにします。
+Lifeolio は、お金・健康・学習の記録を日々の行動につなげる、Mac と iPhone 向けの個人用 Web アプリ（PWA）です。現在は学習用の本棚を試せます。将来は各分野を単独で利用できるようにし、ホームでは、今日やることや目標の進み具合を確認し、猫のサポートキャラクターと一緒に次の一歩を考えられるようにします。
 
 ## Learning MVP v0.1 を試す
 
@@ -13,7 +13,11 @@ npm ci
 npm start
 ```
 
-架空のメールアドレスで新規登録し、DNS サンプルを保存して確認問題に答えると、ホームで今週の学びを振り返れます。初期状態ではローカルの SQLite に保存します。実 AI と Supabase は未接続です。[試用手順・仮仕様・テスト範囲](docs/learning-mvp.md) を参照してください。
+ローカルではログインなしで本棚が開きます。本を追加し、章ごとの要点を登録できます。学習の集計は「振り返り」で確認できます。初期状態ではローカルの SQLite に保存します。実 AI と Supabase は未接続です。[試用手順・仮仕様・テスト範囲](docs/learning-mvp.md) を参照してください。
+
+### 表紙を検索する
+
+「本を追加」または登録済みの本の「表紙を変更／設定」で書名か ISBN を入力し、「表紙を検索」を押します。検索語は [Open Library](https://openlibrary.org/) に送信されます。候補が1件なら自動選択し、複数なら表紙を選べます。版や書名を確認して保存してください。未収録の場合は画像を手動で登録できます。
 
 ## モックを試す
 
@@ -53,10 +57,12 @@ lifeolio/
 ├── package.json             # 実行コマンドと依存関係
 ├── package-lock.json        # 依存パッケージのバージョンを固定
 ├── server.js                # HTTP サーバー、認証、教材生成 API
+├── covers.js                # 書名・ISBN から表紙を検索
 ├── storage.js               # SQLite と Supabase への読み書き
 ├── learning/                # Learning MVP の画面と学習ロジック
 │   ├── index.html           # 画面の入口
 │   ├── app.js               # 画面表示、操作、API 呼び出し
+│   ├── examples.js          # 本棚と章のサンプル
 │   ├── model.js             # 入力検証、復習日、週次集計
 │   ├── style.css            # 学習画面のスタイル
 │   ├── manifest.webmanifest # PWA の表示設定
@@ -78,6 +84,6 @@ Google Chrome をインストールし、`npm ci` の実行後にリポジトリ
 
 開発手順と[共通 Skill](https://github.com/shikou0918/skills) の参照方法は [AGENTS.md](AGENTS.md) にまとめています。
 
-[Lifeolio の要件定義](docs/requirements.md) に、合意した機能構成、利用フロー、初回の受け入れ条件案と未決事項をまとめています。
+[Lifeolio の要件定義](docs/requirements.md) に、合意した機能構成、利用フロー、本棚の受け入れ条件と未決事項をまとめています。
 
 Reading Lab 時代の参考資料は [旧要件定義](docs/reading-lab-requirements.md)・[旧概要設計](docs/overview-design.md)・[旧開発原則](docs/reading-lab-constitution.md) です。

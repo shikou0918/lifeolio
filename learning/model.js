@@ -60,6 +60,10 @@ export function path(d, hit) {
     return d.nodes;
   return null;
 }
+export const coverOK = (value) =>
+  typeof value === "string" &&
+  value.length <= 76000 &&
+  /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(value);
 export function valid(e) {
   if (
     !e ||
@@ -68,6 +72,19 @@ export function valid(e) {
     Math.abs(Date.now() - e.time) > 86400000
   )
     return false;
+  if (e.kind === "cover")
+    return str(e.parent, 36) && (e.cover === "" || coverOK(e.cover));
+  if (e.kind === "book" && e.cover !== undefined && !coverOK(e.cover))
+    return false;
+  if (e.kind === "book") return str(e.title, 150) && !!e.title.trim();
+  if (["chapter", "revision"].includes(e.kind))
+    return (
+      str(e.parent, 36) &&
+      str(e.title, 150) &&
+      !!e.title.trim() &&
+      str(e.points, 5000) &&
+      !!e.points.trim()
+    );
   if (e.kind === "rest") return true;
   if (e.kind === "lesson")
     return source(e) && lesson(e) && typeof e.sample === "boolean";
