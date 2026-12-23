@@ -81,6 +81,10 @@ lifeolio/
 
 Google Chrome をインストールし、`npm ci` の実行後にリポジトリのルートで `npm test` を実行します。テストには一時サーバーとメモリ上のデータベースを使います。
 
+## Mac でホスティング
+
+当面は Mac 上の Node.js と SQLite で運用します。iPhone から同じ本棚に接続する Tailscale Serve の設定は準備中です。クラウドへのデプロイは現時点で予定していません。[Lifeolio の概要設計と構成図](docs/lifeolio-overview-design.md)
+
 ## 開発資料
 
 開発手順と[共通 Skill](https://github.com/shikou0918/skills) の参照方法は [AGENTS.md](AGENTS.md) にまとめています。
