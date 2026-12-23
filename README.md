@@ -52,6 +52,7 @@ Mac と iPhone で記録を同期し、Mac が停止中でも iPhone から記�
 
 ```text
 lifeolio/
+├── .env.example             # Supabase の接続設定例
 ├── AGENTS.md                # AI エージェント向け開発ルール
 ├── README.md                # プロジェクト概要と起動手順
 ├── package.json             # 実行コマンドと依存関係

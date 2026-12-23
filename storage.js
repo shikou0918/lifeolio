@@ -26,11 +26,21 @@ export function local(file) {
   };
 }
 export function cloud(url, key) {
-  if (!url.startsWith("https://") || !key)
+  const base = new URL(url ?? "");
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname);
+  if (
+    !key ||
+    base.username ||
+    base.password ||
+    base.pathname !== "/" ||
+    base.search ||
+    base.hash ||
+    !(base.protocol === "https:" || (loopback && base.protocol === "http:"))
+  )
     throw Error("Supabase 設定を確認してください");
   const endpoint = "/rest/v1/learning_events";
   async function call(path, token, body) {
-    const response = await fetch(url + path, {
+    const response = await fetch(base.origin + path, {
       method: body ? "POST" : "GET",
       headers: {
         apikey: key,
@@ -41,6 +51,11 @@ export function cloud(url, key) {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(15000),
     });
+    if (
+      path.startsWith("/auth/v1/token?") &&
+      [400, 401].includes(response.status)
+    )
+      return null;
     if (!response.ok) throw Error("Supabase");
     return response;
   }
@@ -51,7 +66,7 @@ export function cloud(url, key) {
         email,
         password,
       });
-      return (await r.json()).access_token;
+      return r ? (await r.json()).access_token : null;
     },
     async list(token) {
       const rows = [];
