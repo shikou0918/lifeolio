@@ -1,6 +1,6 @@
 # 初回実装の順序案
 
-[要件定義書](../requirements.md)と[操作モック](../mock-review.md)を基にした作業メモ。[概要設計書](../overview-design.md)に沿って機能仕様を作成した後に、実装順と検証条件を見直す。
+[要件定義書](../reading-lab-requirements.md)と[操作モック](../mock-review.md)を基にした作業メモ。[概要設計書](../overview-design.md)に沿って機能仕様を作成した後に、実装順と検証条件を見直す。
 
 ## 実装順と受け入れ条件
 

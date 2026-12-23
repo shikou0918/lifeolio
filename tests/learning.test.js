@@ -1,0 +1,220 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  day,
+  monday,
+  summary,
+  source,
+  path,
+  due,
+  valid,
+} from "../learning/model.js";
+import { PGlite } from "@electric-sql/pglite";
+import { readFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { chromium } from "playwright-core";
+
+test("L01 L03 L05 入力と図の境界", () => {
+  const s = { question: "DNS?", book: "", unit: "％", position: "0", note: "" };
+  assert.ok(source(s));
+  assert.ok(!source({ ...s, position: "101" }));
+  assert.ok(!source({ ...s, question: " " }));
+  assert.deepEqual(path({ type: "dns" }, true), ["端末", "リゾルバ", "端末"]);
+  assert.equal(path({ type: "dns" }, false).length, 9);
+  assert.equal(path({ type: "script" }), null);
+  assert.equal(path({ type: "steps", nodes: ["a", 5] }), null);
+  assert.ok(
+    !valid({
+      id: crypto.randomUUID(),
+      time: Date.now(),
+      kind: "study",
+      parent: "id",
+      minutes: -1,
+      result: null,
+      reply: "",
+    }),
+  );
+});
+test("L04 L05 L08 JST 月曜境界、再挑戦、休養、0分", () => {
+  const time = Date.parse("2026-12-20T15:00Z"),
+    d = day(time);
+  assert.equal(monday(d), d);
+  assert.equal(day(time - 1), d - 1);
+  const a = {
+    kind: "study",
+    parent: "x",
+    time: time - 1,
+    result: false,
+    minutes: 9,
+  };
+  assert.equal(due([a], "x"), d);
+  assert.equal(summary([a], time).status, "未記録");
+  assert.equal(summary([{ kind: "rest", time }], time).status, "休養");
+  const rows = [a, { ...a, time, result: true, minutes: 0 }];
+  assert.deepEqual(summary(rows, time), {
+    count: 1,
+    minutes: 0,
+    improved: 1,
+    compared: 1,
+    status: "記録済み",
+  });
+  assert.equal(due(rows, "x"), d + 2);
+});
+test("L07 PostgreSQL RLS 分離", async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec(
+    `create role anon; create role authenticated; create schema auth; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql as $$ select current_setting('test.uid')::uuid $$;grant usage on schema auth to authenticated;`,
+  );
+  await db.exec(
+    await readFile("supabase/migrations/20261223_learning.sql", "utf8"),
+  );
+  const a = crypto.randomUUID(),
+    b = crypto.randomUUID(),
+    id = crypto.randomUUID();
+  await db.exec(
+    `insert into auth.users values ('${a}'),('${b}'); set role authenticated; set test.uid='${a}';insert into learning_events(id,payload) values ('${id}','{"id":"${id}"}');`,
+  );
+  assert.equal(
+    (await db.query("select * from learning_events")).rows.length,
+    1,
+  );
+  await db.exec(`set test.uid='${b}'`);
+  assert.equal(
+    (await db.query("select * from learning_events")).rows.length,
+    0,
+  );
+  await assert.rejects(
+    db.exec(
+      `insert into learning_events values ('${a}','${b}','{"id":"${b}"}')`,
+    ),
+    /row-level security/,
+  );
+  for (const statement of [
+    "delete from learning_events",
+    "update learning_events set payload=payload",
+  ])
+    await assert.rejects(db.exec(statement), /permission denied/);
+});
+test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返り", async (t) => {
+  const server = spawn(process.execPath, ["server.js"], {
+    env: { PATH: process.env.PATH, PORT: "0", TEST_DB: ":memory:" },
+  });
+  t.after(() => server.kill());
+  const [line] = await once(server.stdout, "data");
+  const url = line.toString().trim().split(" ").at(-1);
+  const browser = await chromium.launch({ channel: "chrome" });
+  t.after(() => browser.close());
+  async function signin(email, register, width) {
+    const p = await browser.newPage({
+      viewport: { width, height: 844 },
+      serviceWorkers: "block",
+    });
+    p.setDefaultTimeout(3500);
+    p.on("pageerror", (e) => console.log(e.message));
+    await p.goto(url);
+    await p.fill("[name=email]", email);
+    await p.fill("[name=password]", "fictional-password");
+    await p
+      .getByText(register ? "新規登録" : "ログイン", { exact: true })
+      .click();
+    await p.waitForSelector(".hero");
+    return p;
+  }
+  const p = await signin("a@example.org", true, 1200);
+  await p.click("[data-action=ask]");
+  await p.click("#ask button");
+  await p.click("[data-action=hit]");
+  assert.equal(await p.locator(".node").count(), 3);
+  await p.click("[data-action=miss]");
+  assert.equal(await p.locator(".node").count(), 9);
+  await p.route(
+    "**/save",
+    async (route) => {
+      await route.fetch();
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await p.click("#save button.primary");
+  await p.waitForSelector("#error:not(:empty)");
+  await p.click("#save button.primary");
+  await p.waitForSelector("#study");
+  await p.reload();
+  await p.waitForSelector("#cards button");
+  assert.equal(await p.locator("#cards button").count(), 1);
+  async function record(page, result) {
+    await page.click("#cards button");
+    await page.fill("[name=reply]", "<b>解答</b>");
+    await page.selectOption("[name=result]", result);
+    await page.fill("[name=minutes]", "5");
+    await page.click("#study button");
+    await page.getByText("学習を記録しました。").waitFor();
+  }
+  await record(p, "no");
+  const mobile = await signin("a@example.org", false, 390);
+  await record(mobile, "yes");
+  await mobile.getByText(/前回 ・|前回 .*もう一度/).waitFor();
+  assert.ok(
+    await mobile.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await p.click("[data-action=home]");
+  await p.getByText("10 分", { exact: true }).waitFor();
+  assert.deepEqual(await p.locator(".stats b").allTextContents(), [
+    "2 回",
+    "10 分",
+    "1 回",
+  ]);
+  await p.route("**/list", async (route) => {
+    const list = await (await route.fetch()).json();
+    for (const row of list)
+      if (row.kind === "lesson") row.diagram = { type: "bad" };
+    await route.fulfill({ json: list });
+  });
+  await p.reload();
+  await p.waitForSelector("#cards button");
+  await p.click("#cards button");
+  await p.getByText(/図を表示できません/).waitFor();
+  assert.match(await p.locator(".prose").innerText(), /TTL/);
+  const other = await signin("b@example.org", true, 390);
+  await other.route("**/config", (route) =>
+    route.fulfill({ json: { signed: true, ai: true, cloud: true } }),
+  );
+  await other.route(
+    "**/generate",
+    (route) => route.fulfill({ status: 502, json: {} }),
+    { times: 1 },
+  );
+  await other.reload();
+  await other.click("[data-action=ask]");
+  await other.fill("[name=question]", "テスト質問");
+  await other.click("#ask button");
+  await other.waitForSelector("#error:not(:empty)");
+  assert.equal(await other.inputValue("[name=question]"), "テスト質問");
+  await other.route("**/generate", (route) =>
+    route.fulfill({
+      json: {
+        theme: "テスト教材",
+        body: "本文",
+        answer: "例",
+        quiz: "設問",
+        sample: false,
+      },
+    }),
+  );
+  await other.click("#ask button");
+  await other.waitForSelector("#save");
+  assert.deepEqual(
+    await other.evaluate(() =>
+      fetch("/list", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      }).then((r) => r.json()),
+    ),
+    [],
+  );
+});

@@ -1,6 +1,6 @@
 # Reading Lab 概要設計書
 
-[要件定義書](requirements.md)と[モックレビュー](mock-review.md)を基にした初版の設計案。
+[要件定義書](reading-lab-requirements.md)と[モックレビュー](mock-review.md)を基にした初版の設計案。
 
 ## 1. 設計方針
 

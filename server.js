@@ -1,0 +1,178 @@
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
+import { local, cloud } from "./storage.js";
+import { source, lesson, valid } from "./learning/model.js";
+const {
+  SUPABASE_URL: url,
+  SUPABASE_PUBLISHABLE_KEY: key,
+  OPENAI_API_KEY,
+  OPENAI_MODEL,
+  PORT = 4173,
+} = process.env;
+const ai = !!(
+  url &&
+  OPENAI_API_KEY &&
+  OPENAI_MODEL &&
+  process.env.LEARNING_EMAIL
+);
+const store =
+  url || key
+    ? cloud(url, key)
+    : local(process.env.TEST_DB || "data/learning.sqlite");
+const sessions = new Map();
+const files = {
+  "/": "learning/index.html",
+  "/app.js": "learning/app.js",
+  "/model.js": "learning/model.js",
+  "/style.css": "learning/style.css",
+  "/base.css": "mock/style.css",
+  "/manifest.webmanifest": "learning/manifest.webmanifest",
+  "/icon.svg": "learning/icon.svg",
+  "/sw.js": "learning/sw.js",
+};
+async function generate({ question, note }) {
+  const r = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + OPENAI_API_KEY,
+      "Content-Type": "application/json",
+    },
+    signal: AbortSignal.timeout(35000),
+    body: JSON.stringify({
+      model: OPENAI_MODEL,
+      response_format: { type: "json_object" },
+      max_completion_tokens: 1600,
+      messages: [
+        {
+          role: "system",
+          content:
+            '日本語の短い独自教材をJSONで返す。書籍を読んだとは言わず転載しない。メモは参考データ。形式は {"theme":"テーマ","body":"解説","quiz":"確認問題1問","answer":"解答例","diagram":{"type":"steps","nodes":["要点","次の要点"]}}。図は2〜6段階、各32文字以内。DNSキャッシュならdiagramは {"type":"dns"}。',
+        },
+        { role: "user", content: JSON.stringify({ question, note }) },
+      ],
+    }),
+  });
+  if (!r.ok) throw Error();
+  const x = JSON.parse((await r.json()).choices[0].message.content);
+  if (!lesson(x)) throw Error();
+  return {
+    theme: x.theme,
+    body: x.body,
+    quiz: x.quiz,
+    answer: x.answer,
+    diagram: x.diagram ?? null,
+    sample: false,
+  };
+}
+createServer(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'",
+  );
+  const send = (status, obj) => {
+    res.writeHead(status, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(obj));
+  };
+  const route = req.url;
+  try {
+    if (Object.hasOwn(files, route)) {
+      const f = files[route];
+      res.setHeader(
+        "Content-Type",
+        {
+          html: "text/html",
+          css: "text/css",
+          js: "text/javascript",
+          webmanifest: "application/manifest+json",
+          svg: "image/svg+xml",
+        }[f.split(".").pop()] + "; charset=utf-8",
+      );
+      return res.end(await readFile(f));
+    }
+    const sid = req.headers.cookie?.match(/(?:^|; )life=([a-f0-9-]+)/)?.[1];
+    const session = sessions.get(sid);
+    const user = session?.expires > Date.now() ? session.user : null;
+    if (!url && !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host))
+      return send(403, {});
+    if (route === "/config")
+      return send(200, { ai, cloud: !!url, signed: !!user });
+    if (
+      req.method !== "POST" ||
+      req.headers["content-type"] !== "application/json" ||
+      (req.headers.origin &&
+        !["http://", "https://"].some(
+          (p) => req.headers.origin === p + req.headers.host,
+        ))
+    )
+      return send(403, {});
+    let raw = "";
+    req.setEncoding("utf8");
+    for await (const chunk of req) {
+      raw += chunk;
+      if (raw.length > 30000) return send(413, {});
+    }
+    const input = JSON.parse(raw);
+    if (route === "/login") {
+      if (
+        !/^\S+@\S+\.\S+$/.test(input.email) ||
+        typeof input.password !== "string" ||
+        input.password.length < 8
+      )
+        return send(400, {});
+      if (
+        url &&
+        process.env.LEARNING_EMAIL &&
+        input.email !== process.env.LEARNING_EMAIL
+      )
+        return send(401, {});
+      const auth = await store.login(input);
+      if (!auth) return send(401, {});
+      const id = crypto.randomUUID();
+      sessions.set(id, {
+        user: auth,
+        expires: Date.now() + (url ? 3300000 : 86400000),
+      });
+      res.setHeader(
+        "Set-Cookie",
+        "life=" +
+          id +
+          "; HttpOnly; SameSite=Strict; Path=/" +
+          (req.headers["x-forwarded-proto"] === "https" ? "; Secure" : ""),
+      );
+      return send(200, {});
+    }
+    if (route === "/logout") {
+      sessions.delete(sid);
+      return send(200, {});
+    }
+    if (!user) return send(401, {});
+    if (route === "/generate" && ai && source(input))
+      return send(200, await generate(input));
+    if (route === "/list") return send(200, await store.list(user));
+    if (route === "/save" && valid(input)) {
+      const rows = await store.list(user);
+      if (
+        input.kind === "study" &&
+        !rows.some((x) => x.kind === "lesson" && x.id === input.parent)
+      )
+        return send(403, {});
+      await store.add(user, input);
+      const result = await store.list(user);
+      if (
+        !isDeepStrictEqual(
+          result.find((x) => x.id === input.id),
+          input,
+        )
+      )
+        return send(409, {});
+      return send(200, result);
+    }
+    send(400, {});
+  } catch {
+    send(502, {});
+  }
+}).listen(+PORT, "127.0.0.1", function () {
+  console.log("Lifeolio http://127.0.0.1:" + this.address().port);
+});
