@@ -44,6 +44,36 @@ Mac と iPhone で記録を同期し、Mac が停止中でも iPhone から記�
 
 このリポジトリは公開されています。実際の健康・金融データ、認証情報、書籍本文、個人のメモや教材、データベースはコミットせず、デモやテストには架空のデータを使います。
 
+## ディレクトリ構成
+
+```text
+lifeolio/
+├── AGENTS.md                # AI エージェント向け開発ルール
+├── README.md                # プロジェクト概要と起動手順
+├── package.json             # 実行コマンドと依存関係
+├── package-lock.json        # 依存パッケージのバージョンを固定
+├── server.js                # HTTP サーバー、認証、教材生成 API
+├── storage.js               # SQLite と Supabase への読み書き
+├── learning/                # Learning MVP の画面と学習ロジック
+│   ├── index.html           # 画面の入口
+│   ├── app.js               # 画面表示、操作、API 呼び出し
+│   ├── model.js             # 入力検証、復習日、週次集計
+│   ├── style.css            # 学習画面のスタイル
+│   ├── manifest.webmanifest # PWA の表示設定
+│   ├── sw.js                # オンライン専用の Service Worker
+│   └── icon.svg             # アプリアイコン
+├── supabase/migrations/     # データベース定義とアクセス制御
+├── tests/                   # 自動テスト
+├── docs/                    # 要件定義、設計書、試用ガイド
+└── mock/                    # 旧 Reading Lab の操作モック
+```
+
+学習画面は `mock/style.css` も共通スタイルとして読み込みます。ローカル試用時に生成される `data/learning.sqlite` は Git の管理対象外です。
+
+## テスト
+
+Google Chrome をインストールし、`npm ci` の実行後にリポジトリのルートで `npm test` を実行します。テストには一時サーバーとメモリ上のデータベースを使います。
+
 ## 開発資料
 
 開発手順と[共通 Skill](https://github.com/shikou0918/skills) の参照方法は [AGENTS.md](AGENTS.md) にまとめています。
