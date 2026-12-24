@@ -40,6 +40,20 @@ Tailscale Serve は、Tailscale のプライベートネットワーク内で、
 2. **Serve が Mac 内の Lifeolio に転送する。** Lifeolio は Mac 自身からのみ接続できるアドレス（`127.0.0.1:4173`）で待ち受ける。iPhone が Serve の HTTPS URL を開くと、同じ Mac 上の Serve が通信を Lifeolio に転送する。
 3. **Lifeolio がリクエストの宛先と送信元を確認する。** `Host` はリクエスト先のホスト名。 `Origin` は、ブラウザから保存などのリクエストを送ったページのサイトを示す。たとえば iPhone で Serve の URL を開いて本を保存すると、ブラウザはその HTTPS サイトを `Origin` に入れる。現行版はローカルのアドレスを前提としているため、Serve で転送される `Host` を確認し、既存のローカル利用に加えて、設定した Serve の HTTPS URL からの操作を受け付けられるよう調整する。
 
+### API の接続ルール
+
+ブラウザは、本棚を読み込む `POST /list` と本を保存する `POST /save` を、画面を開いたサイトと同じ宛先に送る。画面と API を同じ URL で提供し、既存の JSON 形式を使う。Lifeolio は引き続き Mac 内の `127.0.0.1:4173` に限定して待ち受ける。
+
+| 接続経路 | Lifeolio で確認する内容 |
+| --- | --- |
+| Mac から直接 | `Host` は `127.0.0.1:4173` または `localhost:4173`。API に `Origin` が付く場合は、同じホストとポートの HTTP URL と完全一致すること。 |
+| iPhone から Serve 経由 | 設定された Serve の HTTPS URL 一つを許可する。 `Host` がその URL のホスト名と一致し、API の POST では `Origin` も設定済み HTTPS URL と完全一致すること。 |
+| 検証に失敗 | 許可外の `Host`、不一致の `Origin`、Serve 経由の API POST で `Origin` がない場合は、データを操作する前に `403 Forbidden` を返す。 |
+
+実装前に、実機の Serve が元の `Host` と `Origin` をどう転送するか確認する。上表の条件は元のホスト名が届く前提。異なる場合は、転送時の値を確認して照合方法を決める。任意の転送ヘッダーを許可判定の根拠にしない。端末のアクセス許可は Tailscale のアクセスルールで管理する。
+
+実装後のテストでは、Mac の直接接続を維持しながら、許可 URL からの閲覧・保存が成功し、許可外の Host や Origin では本が保存されないことを確認する。最後に、Mac の画面を消した状態で iPhone から本を追加し、Mac で再表示できることを確認する。
+
 ### 本の保存と Mac での再表示
 
 ```mermaid
