@@ -245,6 +245,21 @@ function library() {
   }
   return books;
 }
+function readingProgress(chapters) {
+  let latestDate = "";
+  let progress;
+  for (const chapter of chapters) {
+    const date = /^読書進捗（(\d{4}-\d{2}-\d{2})）$/.exec(chapter.title)?.[1];
+    if (!date || date < latestDate) continue;
+    const rate = chapter.points
+      .map((point) => /^進捗率[：:]\s*(\d{1,3}(?:\.\d+)?)\s*[%％]$/.exec(point.trim()))
+      .find(Boolean);
+    if (!rate || Number(rate[1]) > 100) continue;
+    latestDate = date;
+    progress = Number(rate[1]);
+  }
+  return progress;
+}
 function shelf() {
   const books = library();
   const list = books.length ? books : examples;
@@ -254,11 +269,12 @@ function shelf() {
  <div role="group" aria-label="本の並べ方"><button data-layout="covers">表紙</button><button data-layout="spines">背表紙</button></div></div>
  <div class="shelves">${list
    .map(
-     (
-       b,
-       i,
-     ) => `<a class="volume tone${i % 4}" href="#book/${esc(b.id)}" title="${esc(b.title)}" aria-label="${esc(b.title)} ・ ${b.chapters.length}章">
- <div class="jacket"><small>LIFEOLIO</small><strong>${esc(b.title)}</strong><span aria-hidden="true"></span><em>${b.chapters.length}章</em>${coverOK(b.cover) ? `<img class="real-cover" alt="" src="${b.cover}">` : ""}</div></a>`,
+     (b, i) => {
+       const rate = readingProgress(b.chapters);
+       const progress = rate === undefined ? "" : `${rate}%`;
+       return `<a class="volume tone${i % 4}" href="#book/${esc(b.id)}" title="${esc(b.title)}" aria-label="${esc(b.title)} ・ ${b.chapters.length}章${progress ? " ・ 読書進捗 " + progress : ""}">
+ <div class="jacket"><small>LIFEOLIO</small><strong>${esc(b.title)}</strong><span aria-hidden="true"></span><em>${b.chapters.length}章</em>${coverOK(b.cover) ? `<img class="real-cover" alt="" src="${b.cover}">` : ""}${progress ? `<b class="reading-progress">${progress}</b>` : ""}</div></a>`;
+     },
    )
    .join("")}</div>
  ${loose.length ? '<h2>書名のない教材</h2><div id="cards">' + cards(loose) + "</div>" : ""}`);

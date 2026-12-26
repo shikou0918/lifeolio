@@ -567,6 +567,30 @@ button[aria-pressed="true"] {
 .spines .real-cover {
   display: none;
 }
+.reading-progress {
+  position: absolute;
+  z-index: 1;
+  right: 6%;
+  bottom: 6%;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: #241a12;
+  color: #fff9e5;
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.spines .reading-progress {
+  right: 50%;
+  bottom: calc(6% + 25px);
+  transform: translateX(50%);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.spines .jacket:has(.reading-progress) strong {
+  max-height: calc(100% - 101px);
+}
 #coverEdit .row {
   margin-top: 12px;
 }
