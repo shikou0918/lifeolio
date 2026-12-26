@@ -245,11 +245,13 @@ function library() {
   }
   return books;
 }
+const progressDate = (chapter) =>
+  /^読書進捗（(\d{4}-\d{2}-\d{2})）$/.exec(chapter.title)?.[1];
 function readingProgress(chapters) {
   let latestDate = "";
   let progress;
   for (const chapter of chapters) {
-    const date = /^読書進捗（(\d{4}-\d{2}-\d{2})）$/.exec(chapter.title)?.[1];
+    const date = progressDate(chapter);
     if (!date || date < latestDate) continue;
     const rate = chapter.points
       .map((point) => /^進捗率[：:]\s*(\d{1,3}(?:\.\d+)?)\s*[%％]$/.exec(point.trim()))
@@ -259,6 +261,12 @@ function readingProgress(chapters) {
     progress = Number(rate[1]);
   }
   return progress;
+}
+function chapterHeading(chapter, index) {
+  const numbered = /^(第[0-9０-９]+章)\s+(.+)$/.exec(chapter.title);
+  return numbered
+    ? { label: numbered[1], title: numbered[2] }
+    : { label: `第${index + 1}章`, title: chapter.title };
 }
 function shelf() {
   const books = library();
@@ -272,8 +280,9 @@ function shelf() {
      (b, i) => {
        const rate = readingProgress(b.chapters);
        const progress = rate === undefined ? "" : `${rate}%`;
-       return `<a class="volume tone${i % 4}" href="#book/${esc(b.id)}" title="${esc(b.title)}" aria-label="${esc(b.title)} ・ ${b.chapters.length}章${progress ? " ・ 読書進捗 " + progress : ""}">
- <div class="jacket"><small>LIFEOLIO</small><strong>${esc(b.title)}</strong><span aria-hidden="true"></span><em>${b.chapters.length}章</em>${coverOK(b.cover) ? `<img class="real-cover" alt="" src="${b.cover}">` : ""}${progress ? `<b class="reading-progress">${progress}</b>` : ""}</div></a>`;
+       const chapterCount = b.chapters.filter((chapter) => !progressDate(chapter)).length;
+       return `<a class="volume tone${i % 4}" href="#book/${esc(b.id)}" title="${esc(b.title)}" aria-label="${esc(b.title)} ・ ${chapterCount}章${progress ? " ・ 読書進捗 " + progress : ""}">
+ <div class="jacket"><small>LIFEOLIO</small><strong>${esc(b.title)}</strong><span aria-hidden="true"></span><em>${chapterCount}章</em>${coverOK(b.cover) ? `<img class="real-cover" alt="" src="${b.cover}">` : ""}${progress ? `<b class="reading-progress">${progress}</b>` : ""}</div></a>`;
      },
    )
    .join("")}</div>
@@ -301,20 +310,30 @@ function route() {
   const book =
     library().find((b) => b.id === id) || examples.find((b) => b.id === id);
   if (!book) return shelf();
-  const chapters = book.chapters;
-  const chosen =
-    chapters.find((c) => c.id === index) ||
-    chapters[Number(index || 0)] ||
-    chapters[0];
+  const progressNotes = book.chapters.filter(progressDate);
+  const chapters = book.chapters.filter((chapter) => !progressDate(chapter));
+  const requested = index === undefined
+    ? undefined
+    : book.chapters.find((c) => c.id === index) || book.chapters[Number(index)];
+  const requestedProgress = requested && progressDate(requested);
+  const chosen = (requestedProgress ? undefined : requested) || chapters[0];
+  const heading = chosen && chapterHeading(chosen, chapters.indexOf(chosen));
+  const rate = readingProgress(progressNotes);
   const demo = examples.includes(book);
   const base = "#book/" + esc(book.id);
   screen(`<a class="back" href="#shelf">← 本棚</a><h1>${esc(book.title)}</h1>
  ${!demo && !book.derived ? `<details><summary>表紙を${book.cover ? "変更" : "設定"}</summary><form id="coverEdit">${coverPicker}<div class="row"><button class="primary">表紙を保存</button>${book.cover ? '<button value="reset">標準の装丁に戻す</button>' : ""}</div></form></details>` : ""}
- <div class="reader"><aside><h2>目次</h2>${chapters.map((c, i) => `<a href="${base}/${esc(c.id ?? i)}" ${c === chosen ? 'aria-current="page"' : ""}><small>第${i + 1}章</small>${esc(c.title)}</a>`).join("")}
+ ${progressNotes.length ? `<details ${requestedProgress ? "open" : ""}><summary>読書進捗${rate === undefined ? "" : ` ${rate}%`}</summary>
+ ${progressNotes.map((note) => `<section><h3>${esc(note.title)}</h3><ul>${note.points.map((point) => `<li>${esc(point)}</li>`).join("")}</ul>
+ <button data-edit-progress="${esc(note.id)}">進捗メモを編集</button></section>`).join("")}</details>` : ""}
+ <div class="reader"><aside><h2>目次</h2>${chapters.map((c, i) => {
+   const { label, title } = chapterHeading(c, i);
+   return `<a href="${base}/${esc(c.id ?? i)}" ${c === chosen ? 'aria-current="page"' : ""}><small>${esc(label)}</small>${esc(title)}</a>`;
+ }).join("")}
  ${!demo && !book.derived ? '<button id="addChapter">＋ 章を追加</button>' : ""}</aside>
  <article class="card">${
    chosen
-     ? `<div class="tag">${demo ? "サンプル ・ " : ""}第${chapters.indexOf(chosen) + 1}章</div><h2>${esc(chosen.title)}</h2>
+     ? `<div class="tag">${demo ? "サンプル ・ " : ""}${esc(heading.label)}</div><h2>${esc(heading.title)}</h2>
  ${chosen.summary ? `<p>${esc(chosen.summary)}</p>` : ""}
  <h3>この章のポイント</h3><ol class="keypoints">${chosen.points.map((p) => "<li>" + esc(p) + "</li>").join("")}</ol>
  ${chosen.hint ? `<p class="hint">${esc(chosen.hint)}</p>` : ""}
@@ -337,6 +356,9 @@ function route() {
       });
     };
   if ($("#addChapter")) $("#addChapter").onclick = () => editor(book);
+  for (const button of view.querySelectorAll("[data-edit-progress]"))
+    button.onclick = () =>
+      editor(book, progressNotes.find((note) => note.id === button.dataset.editProgress));
   if ($("#editChapter")) $("#editChapter").onclick = () => editor(book, chosen);
   if ($("#chapterAsk")) $("#chapterAsk").onclick = () => ask(book, chosen);
 }
