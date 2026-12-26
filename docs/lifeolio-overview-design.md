@@ -50,7 +50,7 @@ Tailscale Serve は、Tailscale のプライベートネットワーク内で、
 | iPhone から Serve 経由 | 設定された Serve の HTTPS URL 一つを許可する。 `Host` がその URL のホスト名と一致し、API の POST では `Origin` も設定済み HTTPS URL と完全一致すること。 |
 | 検証に失敗 | 許可外の `Host`、不一致の `Origin`、Serve 経由の API POST で `Origin` がない場合は、データを操作する前に `403 Forbidden` を返す。 |
 
-実装前に、実機の Serve が元の `Host` と `Origin` をどう転送するか確認する。上表の条件は元のホスト名が届く前提。異なる場合は、転送時の値を確認して照合方法を決める。任意の転送ヘッダーを許可判定の根拠にしない。端末のアクセス許可は Tailscale のアクセスルールで管理する。
+Serve の公開実装では、TCP 上の HTTP バックエンドに元の `Host` を渡し、`Origin` は書き換えない。この挙動に合わせ、SQLite 版では `TAILSCALE_SERVE_ORIGIN` に設定した HTTPS オリジンを照合する。判定には `Host` と `Origin` を使う。端末のアクセス許可は Tailscale のアクセスルールで管理する。Mac 上の Serve と iPhone を使った実測は未実施。[Tailscale のリバースプロキシ実装](https://github.com/tailscale/tailscale/blob/main/ipn/ipnlocal/serve.go#L1048)
 
 実装後のテストでは、Mac の直接接続を維持しながら、許可 URL からの閲覧・保存が成功し、許可外の Host や Origin では本が保存されないことを確認する。最後に、Mac の画面を消した状態で iPhone から本を追加し、Mac で再表示できることを確認する。
 

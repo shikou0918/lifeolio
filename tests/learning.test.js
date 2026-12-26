@@ -14,6 +14,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { readFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { request } from "node:http";
 import { chromium } from "playwright-core";
 
 test("L01 L03 L05 入力と図の境界", () => {
@@ -296,6 +297,64 @@ test("Supabase は未ログイン時に学習記録へのアクセスを拒否",
       ).status,
       401,
     );
+  }
+});
+
+test("SQLite の API は直接接続と設定済みの Serve オリジンを許可する", async (t) => {
+  const host = "mac.example.ts.net";
+  const origin = "https://" + host;
+  const server = spawn(process.execPath, ["server.js"], {
+    env: { PORT: "0", TEST_DB: ":memory:", TAILSCALE_SERVE_ORIGIN: origin },
+  });
+  t.after(() => server.kill());
+  const [line] = await once(server.stdout, "data");
+  const url = line.toString().trim().split(" ").at(-1);
+  const send = (route, headers, body) =>
+    new Promise((resolve, reject) => {
+      const req = request(url + route, {
+        method: body === undefined ? "GET" : "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+      }, async (res) => {
+        try {
+          const chunks = [];
+          for await (const chunk of res) chunks.push(chunk);
+          resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString() });
+        } catch (error) {
+          reject(error);
+        }
+      });
+      req.on("error", reject);
+      req.end(JSON.stringify(body));
+    });
+  const book = {
+    id: crypto.randomUUID(),
+    kind: "book",
+    title: "Serve のテスト",
+    time: Date.now(),
+  };
+  assert.equal((await send("/", { host })).status, 200);
+  assert.equal((await send("/config", { host, origin }, {})).status, 200);
+  assert.equal((await send("/config", { host }, {})).status, 403);
+  for (const headers of [
+    { host },
+    { host, origin: url },
+    { host, origin: "" },
+    { origin },
+    { origin: url.replace("http:", "https:") },
+    { host: "other.example.ts.net", origin: "https://other.example.ts.net" },
+    { host: "other.example.ts.net", origin, "x-forwarded-host": host },
+  ]) {
+    assert.equal((await send("/save", headers, book)).status, 403);
+  }
+  assert.deepEqual(JSON.parse((await send("/list", {}, {})).body), []);
+  assert.equal((await send("/save", { host, origin }, book)).status, 200);
+  for (const localHost of [new URL(url).host, "localhost:" + new URL(url).port]) {
+    const response = await send(
+      "/list",
+      { host: localHost, origin: "http://" + localHost },
+      {},
+    );
+    assert.deepEqual(JSON.parse(response.body), [book]);
   }
 });
 

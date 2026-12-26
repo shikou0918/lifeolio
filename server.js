@@ -9,8 +9,17 @@ const {
   SUPABASE_PUBLISHABLE_KEY: key,
   OPENAI_API_KEY,
   OPENAI_MODEL,
+  TAILSCALE_SERVE_ORIGIN,
   PORT = 4173,
 } = process.env;
+const serveUrl = TAILSCALE_SERVE_ORIGIN && URL.parse(TAILSCALE_SERVE_ORIGIN);
+if (
+  TAILSCALE_SERVE_ORIGIN &&
+  (serveUrl?.protocol !== "https:" ||
+    !serveUrl.hostname.endsWith(".ts.net") ||
+    TAILSCALE_SERVE_ORIGIN !== serveUrl.origin)
+)
+  throw Error("TAILSCALE_SERVE_ORIGIN must be an HTTPS .ts.net origin");
 const ai = !!(
   url &&
   OPENAI_API_KEY &&
@@ -78,6 +87,11 @@ createServer(async (req, res) => {
     res.end(JSON.stringify(obj));
   };
   const route = req.url;
+  const { host, origin } = req.headers;
+  const port = req.socket.localPort;
+  const direct = host === `127.0.0.1:${port}` || host === `localhost:${port}`;
+  const viaServe = !!serveUrl && host === serveUrl.host;
+  if (!url && !direct && !viaServe) return send(403, {});
   try {
     if (Object.hasOwn(files, route)) {
       const f = files[route];
@@ -100,19 +114,21 @@ createServer(async (req, res) => {
         ? session.user
         : null
       : store.owner;
-    if (!url && !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host))
-      return send(403, {});
-    if (route === "/config")
+    if (route === "/config" && req.method === "GET")
       return send(200, { ai, cloud: !!url, signed: !!user });
+    const originAllowed = url
+      ? !origin || origin === "http://" + host || origin === "https://" + host
+      : viaServe
+        ? origin === serveUrl.origin
+        : origin === undefined || origin === "http://" + host;
     if (
       req.method !== "POST" ||
       req.headers["content-type"] !== "application/json" ||
-      (req.headers.origin &&
-        !["http://", "https://"].some(
-          (p) => req.headers.origin === p + req.headers.host,
-        ))
+      !originAllowed
     )
       return send(403, {});
+    if (route === "/config")
+      return send(200, { ai, cloud: !!url, signed: !!user });
     let raw = "";
     req.setEncoding("utf8");
     for await (const chunk of req) {

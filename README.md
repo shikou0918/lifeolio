@@ -85,6 +85,8 @@ Google Chrome をインストールし、`npm ci` の実行後にリポジトリ
 
 当面は Mac 上の Node.js と SQLite で運用します。iPhone から同じ本棚に接続する Tailscale Serve の設定は準備中です。クラウドへのデプロイは現時点で予定していません。[Lifeolio の概要設計と構成図](docs/lifeolio-overview-design.md)
 
+Serve を使う場合は、許可する端末を tailnet のアクセスルールで絞り、`tailscale serve http://127.0.0.1:4173` を実行します。表示された HTTPS URL を末尾のスラッシュなしで `.env` の `TAILSCALE_SERVE_ORIGIN` に設定し、Lifeolio を再起動します。
+
 ## 開発資料
 
 開発手順と[共通 Skill](https://github.com/shikou0918/skills) の参照方法は [AGENTS.md](AGENTS.md) にまとめています。
