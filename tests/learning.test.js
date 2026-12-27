@@ -224,7 +224,7 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
-  await mobile.click("summary");
+  await mobile.getByText("書籍情報を編集", { exact: true }).click();
   const cover = await mobile.locator("h1").screenshot({ type: "jpeg" });
   const image = "data:image/jpeg;base64," + cover.toString("base64");
   await mobile.route("**/covers", (route) =>

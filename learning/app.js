@@ -322,10 +322,10 @@ function route() {
   const demo = examples.includes(book);
   const base = "#book/" + esc(book.id);
   screen(`<a class="back" href="#shelf">← 本棚</a><h1>${esc(book.title)}</h1>
- ${!demo && !book.derived ? `<details><summary>表紙を${book.cover ? "変更" : "設定"}</summary><form id="coverEdit">${coverPicker}<div class="row"><button class="primary">表紙を保存</button>${book.cover ? '<button value="reset">標準の装丁に戻す</button>' : ""}</div></form></details>` : ""}
  ${progressNotes.length ? `<details ${requestedProgress ? "open" : ""}><summary>読書進捗${rate === undefined ? "" : ` ${rate}%`}</summary>
  ${progressNotes.map((note) => `<section><h3>${esc(note.title)}</h3><ul>${note.points.map((point) => `<li>${esc(point)}</li>`).join("")}</ul>
  <button data-edit-progress="${esc(note.id)}">進捗メモを編集</button></section>`).join("")}</details>` : ""}
+ ${!demo && !book.derived ? `<details><summary>書籍情報を編集</summary><form id="coverEdit"><h2>表紙</h2>${coverPicker}<div class="row"><button class="primary">表紙を保存</button>${book.cover ? '<button value="reset">標準の装丁に戻す</button>' : ""}</div></form></details>` : ""}
  <div class="reader"><aside><h2>目次</h2>${chapters.map((c, i) => {
    const { label, title } = chapterHeading(c, i);
    return `<a href="${base}/${esc(c.id ?? i)}" ${c === chosen ? 'aria-current="page"' : ""}><small>${esc(label)}</small>${esc(title)}</a>`;
