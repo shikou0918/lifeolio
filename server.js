@@ -33,9 +33,15 @@ const store =
 const sessions = new Map();
 const files = {
   "/": "learning/index.html",
-  "/examples.js": "learning/examples.js",
-  "/app.js": "learning/app.js",
-  "/model.js": "learning/model.js",
+  "/examples.js": "dist/learning/examples.js",
+  "/app.js": "dist/learning/app.js",
+  "/api.js": "dist/learning/api.js",
+  "/bookshelf.js": "dist/learning/bookshelf.js",
+  "/covers.js": "dist/learning/covers.js",
+  "/dom.js": "dist/learning/dom.js",
+  "/library.js": "dist/learning/library.js",
+  "/study.js": "dist/learning/study.js",
+  "/model.js": "dist/learning/model.js",
   "/style.css": "learning/style.css",
   "/base.css": "mock/style.css",
   "/manifest.webmanifest": "learning/manifest.webmanifest",
