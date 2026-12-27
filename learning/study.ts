@@ -1,12 +1,13 @@
 import { api } from "./api.js";
 import { element, esc, formText, view } from "./dom.js";
 import { savedLessons } from "./library.js";
-import { answers, day, due, path, sample, source, summary } from "./model.js";
+import { answers, dashboard, day, due, flow, path, sample, source, summary } from "./model.js";
 import type {
   Book,
   Chapter,
   Config,
   Diagram,
+  FlowDiagram,
   Entry,
   Lesson,
   LessonContent,
@@ -26,6 +27,12 @@ export function createStudy({
   mode,
 }: StudyContext) {
   let current: LessonInput | Lesson | null = null;
+  let diagramTimer: number | undefined;
+  let dashboardPeriod: "week" | "four-weeks" = "week";
+  function stopDiagram() {
+    if (diagramTimer !== undefined) window.clearInterval(diagramTimer);
+    diagramTimer = undefined;
+  }
   const date = (d: number) =>
     new Date(d * 86400000).toISOString().slice(5, 10).replace("-", "/");
   function cards(items: Lesson[]) {
@@ -39,6 +46,58 @@ export function createStudy({
         .join("") +
       "</div>"
     );
+  }
+  function dashboardCharts() {
+    const period = dashboardPeriod;
+    const buckets = dashboard(rows(), period);
+    const weekdays = ["月", "火", "水", "木", "金", "土", "日"];
+    const range = (bucket: (typeof buckets)[number], i: number) =>
+      period === "week"
+        ? date(bucket.first) + " " + weekdays[i]
+        : date(bucket.first) + "〜" + date(bucket.end);
+    const noRecord = (bucket: (typeof buckets)[number]) =>
+      bucket.future ? "未来"
+        : period === "week"
+          ? bucket.restDays ? "休養" : "未記録"
+          : bucket.restDays ? `休養${bucket.restDays}日` : "未記録";
+    const graphs = ([
+      { key: "count", title: "学習回数", unit: "回", color: "count", note: "学習を記録した回数。0分の記録も含みます。" },
+      { key: "minutes", title: "学習時間", unit: "分", color: "minutes", note: "記録された時間の合計。未記録の日は集計しません。" },
+    ] as const).map(({ key, title, unit, color, note }) => {
+      const max = Math.max(1, ...buckets.map((bucket) => bucket[key]));
+      const total = buckets.reduce((n, bucket) => n + bucket[key], 0);
+      const hasRecords = buckets.some((bucket) => bucket.count > 0);
+      return `<section class="dash-chart dash-${color}" aria-label="${title}">
+        <h3>${title}</h3>
+        <p class="dash-total">${hasRecords ? total : "—"}<small> ${unit}</small></p>
+        <ol class="dash-bars">
+        ${buckets.map((bucket, i) => `<li class="dash-bucket">
+          <span class="dash-date">${range(bucket, i)}</span>
+          ${bucket.count
+            ? `<progress aria-hidden="true" value="${bucket[key]}" max="${max}"></progress><strong>${bucket[key]} ${unit}</strong>`
+            : `<span class="dash-no-record"></span><small>${noRecord(bucket)}</small>`}
+        </li>`).join("")}</ol>
+        <p class="dash-note">${note}</p>
+      </section>`;
+    }).join("");
+    const yes = buckets.reduce((n, bucket) => n + bucket.yes, 0);
+    const no = buckets.reduce((n, bucket) => n + bucket.no, 0);
+    const assessed = yes + no;
+    const ratio = (yes: number, no: number) => Math.round(yes / (yes + no) * 100);
+    return `<div class="dash-grid">${graphs}
+      <section class="dash-chart dash-understanding" aria-label="理解の自己評価">
+        <h3>理解の自己評価</h3>
+        <p class="dash-total">${assessed ? ratio(yes, no) + "%" : "—"}</p>
+        <small class="dash-breakdown">${assessed ? `できた ${yes}件 / 評価 ${assessed}件` : "まだ評価の記録がありません"}</small>
+        <ol class="dash-bars">
+        ${buckets.map((bucket, i) => `<li class="dash-bucket">
+          <span class="dash-date">${range(bucket, i)}</span>
+          ${bucket.yes + bucket.no
+            ? `<progress aria-hidden="true" value="${bucket.yes}" max="${bucket.yes + bucket.no}"></progress><strong>${bucket.yes}/${bucket.yes + bucket.no} 件</strong>`
+            : `<span class="dash-no-record"></span><small>${bucket.count ? "未評価" : noRecord(bucket)}</small>`}
+        </li>`).join("")}</ol>
+        <p class="dash-note">「できた」の件数 ÷ 自己評価した件数。時間だけの記録は除外します。能力の客観評価ではありません。</p>
+      </section></div>`;
   }
   function review() {
     const s = summary(rows()),
@@ -63,7 +122,31 @@ export function createStudy({
  <p>${s.count ? `今週は ${s.count} 回、学びに時間を取りました。` : "今週の記録はまだありません。"}${s.improved ? "前に難しかった問題を説明できました。" : pending.length ? "今日は復習を1問だけ試してみましょう。" : ""}</p>
  <small>再挑戦で理解 ＝ 前回「もう一度」から今回「できた」に変わった回数</small>
  ${s.status === "未記録" ? '<p><button data-action="rest">今日は休養として記録</button></p>' : ""}</div>
+ <section id="dashboard" class="card learning-dashboard">
+   <div class="dash-heading"><div><div class="tag">LEARNING JOURNEY</div><h2>学習の推移</h2></div>
+     <div class="dash-range" role="group" aria-label="集計の期間">
+       <button type="button" data-dash-period="week" aria-pressed="${dashboardPeriod === "week"}">今週</button>
+       <button type="button" data-dash-period="four-weeks" aria-pressed="${dashboardPeriod === "four-weeks"}">直近4週</button>
+     </div>
+   </div>
+   <p class="dash-note">日本時間・月曜始まり。未記録はゼロとはみなしません。</p>
+   <div id="dashboard-charts">${dashboardCharts()}</div>
+ </section>
  <h2>教材一覧 ・ ${items.length}</h2>${items.length ? '<input id="filter" aria-label="教材を検索" placeholder="テーマ・書名・質問で検索"><div id="cards">' + cards(items) + "</div>" : ""}`);
+    const dashboardElement = element("#dashboard");
+    dashboardElement.onclick = (event) => {
+      const button = event.target instanceof Element
+        ? event.target.closest<HTMLButtonElement>("button[data-dash-period]")
+        : null;
+      if (!button) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dashboardPeriod = button.dataset.dashPeriod === "four-weeks" ? "four-weeks" : "week";
+      dashboardElement.querySelectorAll<HTMLButtonElement>("button[data-dash-period]").forEach((item) => {
+        item.setAttribute("aria-pressed", String(item.dataset.dashPeriod === dashboardPeriod));
+      });
+      element("#dashboard-charts").innerHTML = dashboardCharts();
+    };
     const filter = view.querySelector<HTMLInputElement>("#filter");
     if (filter)
       filter.oninput = () =>
@@ -91,9 +174,93 @@ export function createStudy({
         `<p>${esc(book.title)} › ${esc(chapter.title)}</p>`,
       );
     }
-    element("#ask").oninput = () => element("#preview").replaceChildren();
+    element("#ask").oninput = () => {
+      stopDiagram();
+      element("#preview").replaceChildren();
+    };
+  }
+  function animatedDiagram(d: FlowDiagram) {
+    const container = element("#diagram");
+    let step = 0;
+    const n = d.frames.length;
+    container.innerHTML = `<section class="flow-stage" aria-label="境界と処理の図解">
+      <h2>図解：処理の流れ</h2>
+      <p class="flow-instruction">枠は担当範囲です。番号とハイライトを追って、通信の流れを確認しましょう。</p>
+      <div class="flow-caption" role="status" aria-live="polite">
+        <small class="flow-count"></small><strong class="flow-title"></strong><p class="flow-detail"></p>
+      </div>
+      <div class="flow-controls" aria-label="アニメーション操作">
+        <button type="button" data-flow="play">▶ 再生</button>
+        <button type="button" data-flow="prev">← 前へ</button>
+        <button type="button" data-flow="next">次へ →</button>
+        <button type="button" data-flow="reset">最初から</button>
+      </div>
+      <progress class="flow-progress" aria-label="図解の進捗" value="1" max="${n}"></progress>
+      <div class="flow-groups">${d.groups.map((g, i) =>
+        `<section class="flow-group tone-${i}" aria-label="${esc(g.title)}"><h3>${esc(g.title)}</h3><ol>${g.nodes.map((node) =>
+          `<li class="flow-node" data-flow-id="${esc(node.id)}"><strong>${esc(node.label)}</strong>${node.detail ? `<small>${esc(node.detail)}</small>` : ""}</li>`
+        ).join("")}</ol></section>`
+      ).join('<div class="flow-connector" aria-label="双方向のやり取り"><span aria-hidden="true">⇄</span></div>')}</div>
+      <p class="flow-legend"><span>●</span> ハイライト＝現在の処理に関係する場所 ｜ ⇄ 双方向のやり取り</p>
+    </section>`;
+    const controls = container.querySelector<HTMLElement>(".flow-controls")!;
+    const find = (name: string) => controls.querySelector<HTMLButtonElement>(`[data-flow="${name}"]`)!;
+    const play = find("play");
+    function paint() {
+      const frame = d.frames[step];
+      container.querySelector<HTMLElement>(".flow-count")!.textContent = `${step + 1} / ${n}`;
+      container.querySelector<HTMLElement>(".flow-title")!.textContent = frame.title;
+      container.querySelector<HTMLElement>(".flow-detail")!.textContent = frame.detail;
+      container.querySelector<HTMLProgressElement>("progress")!.value = step + 1;
+      const nodes = container.querySelectorAll<HTMLElement>("[data-flow-id]");
+      nodes.forEach((node) => node.classList.remove("flow-pulse"));
+      // Restart a short highlight sequence per frame, respecting the
+      // order in the lesson data rather than the position of the cards.
+      void container.offsetWidth;
+      nodes.forEach((node) => {
+        const index = frame.active.indexOf(node.dataset.flowId!);
+        const active = index !== -1;
+        node.classList.toggle("flow-active", active);
+        if (active) {
+          node.setAttribute("aria-current", "step");
+          node.style.animationDelay = `${Math.min(index * 130, 1430)}ms`;
+          if (diagramTimer !== undefined) node.classList.add("flow-pulse");
+        } else node.removeAttribute("aria-current");
+      });
+      find("prev").disabled = step === 0;
+      find("next").disabled = step === n - 1;
+      play.textContent = diagramTimer !== undefined ? "Ⅱ 一時停止" : step === n - 1 ? "▶ もう一度再生" : "▶ 再生";
+    }
+    controls.onclick = (event) => {
+      const button = event.target instanceof Element ? event.target.closest("button[data-flow]") as HTMLButtonElement | null : null;
+      if (!button) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const action = button.dataset.flow;
+      if (action === "play") {
+        if (diagramTimer !== undefined) stopDiagram();
+        else {
+          if (step === n - 1) step = 0;
+          diagramTimer = window.setInterval(() => {
+            if (!container.isConnected || !controls.isConnected) return stopDiagram();
+            step = Math.min(step + 1, n - 1);
+            if (step === n - 1) stopDiagram();
+            paint();
+          }, 2400);
+        }
+      } else {
+        stopDiagram();
+        if (action === "prev") step = Math.max(step - 1, 0);
+        if (action === "next") step = Math.min(step + 1, n - 1);
+        if (action === "reset") step = 0;
+      }
+      paint();
+    };
+    paint();
   }
   function diagram(d: Diagram | null | undefined, hit = false) {
+    stopDiagram();
+    if (d?.type === "flow" && flow(d)) return animatedDiagram(d);
     const nodes: string[] | null = path(d, hit);
     element("#diagram").innerHTML = nodes
       ? `<div class="stage">${d?.type === "dns" ? `<div class="row"><button data-action="hit" aria-pressed="${hit}">キャッシュあり</button><button data-action="miss" aria-pressed="${!hit}">キャッシュなし</button></div><p>${hit ? "有効な答えをすぐ返す ・ 追加問い合わせ 0 回" : "委任情報も未保存 ・ 追加問い合わせ 3 回"}</p>` : ""}<div class="nodes">${nodes.map((n) => '<span class="node">' + esc(n) + "</span>").join(" → ")}</div></div>`
@@ -102,7 +269,7 @@ export function createStudy({
   function detail(x: Lesson) {
     const history: Extract<Entry, { kind: "study" }>[] = answers(rows(), x.id),
       last = history.at(-1);
-    screen(`<div class="card"><div class="tag">${x.sample ? "DNS サンプル" : "AI 生成"} ・ ${esc(x.book)} ${esc(x.unit)} ${esc(x.position)}</div><h1>${esc(x.theme)}</h1><p>${esc(x.question)}</p><div class="prose">${esc(x.body)}</div><div id="diagram"></div><p>${esc(x.note)}</p></div>
+    screen(`<div class="card"><div class="tag">${x.sample ? "DNS サンプル" : "AI 生成"} ・ ${esc(x.book)} ${esc(x.unit)} ${esc(x.position)}</div><h1>${esc(x.theme)}</h1><p>${esc(x.question)}</p><div id="diagram"></div><div class="prose">${esc(x.body)}</div><p>${esc(x.note)}</p></div>
  <div class="card"><h2>確認問題</h2><p>${esc(x.quiz)}</p>
  <form id="study"><label>自分の言葉で回答<textarea name="reply" maxlength="1000"></textarea></label>
  <details><summary>解答例を見る</summary><p>${esc(x.answer)}</p></details>
@@ -230,6 +397,7 @@ export function createStudy({
     submit,
     rest,
     reset: () => {
+      stopDiagram();
       current = null;
     },
     toggleDiagram: (hit: boolean) => {

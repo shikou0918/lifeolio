@@ -1,6 +1,6 @@
 # Lifeolio 要件定義書
 
-現在の [Learning MVP](learning-mvp.md) は本棚を起点にする。第4節に試作の受け入れ条件を記載する。生活管理と読書位置の保存は後続の構想。当面は Mac でホスティングする。Mac 停止中の利用とクラウドへのデプロイは対象外とする。[概要設計](lifeolio-overview-design.md)を参照。
+現在の [Learning MVP](learning-mvp.md) は本棚を起点にする。第4節に試作の受け入れ条件を記載する。生活管理と読書位置の保存は後続の構想。当面は Mac でホスティングする。Mac 停止中の利用とクラウドへのデプロイは対象外とする。[概要設計](overview-design.md)を参照。
 
 ## 1. 背景・目的
 

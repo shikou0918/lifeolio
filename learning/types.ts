@@ -16,7 +16,12 @@ type StudyInput = {
 };
 type RestInput = { kind: "rest" };
 
-export type Diagram = { type: "dns" } | { type: "steps"; nodes: string[] };
+export type FlowDiagram = {
+  type: "flow";
+  groups: { title: string; nodes: { id: string; label: string; detail?: string }[] }[];
+  frames: { title: string; detail: string; active: string[] }[];
+};
+export type Diagram = { type: "dns" } | { type: "steps"; nodes: string[] } | FlowDiagram;
 export type LessonContent = {
   theme: string;
   body: string;
@@ -33,7 +38,7 @@ export type Question = {
   note: string;
 };
 export type LessonInput = Question &
-  LessonContent & { kind: "lesson"; chapter?: string };
+  LessonContent & { kind: "lesson"; chapter?: string; revisionOf?: string };
 export type Lesson = LessonInput & Stored;
 export type EntryInput =
   BookInput | ChapterInput | CoverInput | StudyInput | RestInput | LessonInput;

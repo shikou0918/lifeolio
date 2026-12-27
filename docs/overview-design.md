@@ -1,109 +1,143 @@
-# Reading Lab 概要設計書
+# Lifeolio 概要設計書
 
-[要件定義書](reading-lab-requirements.md)と[モックレビュー](mock-review.md)を基にした初版の設計案。
+## 採用方針
 
-## 1. 設計方針
+当面は本人専用として Mac で Lifeolio をホスティングする。Mac 上の Node.js が PWA の画面と API を提供し、本棚・章の要点・学習記録を既存の SQLite に保存する。Mac 停止中の利用はこの運用の対象外とする。元の機能要件は[要件定義書](requirements.md)を参照。
 
-Macを本棚の保存元とし、選んだ章をiPhoneのPWAに複製する。教材は利用者がChatGPTで生成して手動で取り込み、出典付きの要約、AIの補足、自分のメモを見分けられるようにする。
+![Mac ホスティングとクラウド構成例](assets/lifeolio-hosting.png)
 
-利用者はMacとiPhoneを所有する読者一人。初版は本棚、教材取り込み、図解再生、メモ・復習、章単位の端末保存を扱う。外出先からMacへの直接接続、オフライン編集と同期、Kindleからの自動取得、汎用HTML教材の実行は初版の対象外とする。汎用HTMLの扱いは設計上の仮定であり、第10節で見直せる。
-
-## 2. 全体アーキテクチャ
+### 構成図（Mermaid）
 
 ```mermaid
 flowchart LR
-    Reader["読者とChatGPT"] -->|生成ファイルを手動で取り込む| Mac["MacのWebサーバー"]
-    Mac --> DB["SQLiteとローカルファイル"]
-    Web["Macのブラウザ"] <-->|本棚の閲覧・編集| Mac
-    Phone["iPhoneのPWA"] <-->|接続中に閲覧・章を取得| Mac
-    Phone <-->|保存済みの章を読む| Local["iPhone上のアプリ資産と章データ"]
+    subgraph Local["採用方針 · Mac で運用"]
+        Phone["iPhone"] -->|"HTTPS · Tailscale VPN"| Serve["Mac 上の Tailscale Serve"]
+        Serve -->|"Mac 内の接続"| App["Mac 上の Lifeolio"]
+        Browser["Mac のブラウザ"] -->|"localhost:4173"| App
+        App <-->|読み書き| SQLite["SQLite"]
+    end
+    subgraph Future["比較用 · クラウドへのデプロイは現時点で予定なし"]
+        Client["iPhone / Mac"] -->|HTTPS| Render["Render 上の Lifeolio"]
+        GitHub["GitHub"] -.->|デプロイ| Render
+        Render <-->|認証・読み書き| Supabase["Supabase"]
+    end
 ```
 
-| 領域 | 構成案と理由 |
+| 項目 | 方針・状態 |
 | --- | --- |
-| Webアプリ | READMEのNext.js・React・TypeScriptを初期案とする。MacとiPhoneで画面と図解の描画を共有する。 |
-| Macの保存 | SQLiteで本・章・メモを関連付け、取り込みをトランザクションで確定する。添付ファイルが必要になった場合はローカルのデータ領域に置く。 |
-| PWA | Web App ManifestとService Workerを用意する。オフライン用の画面と描画資産はキャッシュし、章の内容と保存済み一覧はIndexedDBに格納する案とする。 |
-| 図解 | アプリが検証済みの教材データを受け取り、ReactとSVGで描画する案とする。表示と再生を端末内で完結させる。 |
+| Mac 上の利用 | ブラウザから `http://127.0.0.1:4173` を開く。既存の SQLite に登録した本を表示できる。 |
+| iPhone からの利用 | Tailscale Serve 経由で同じ Mac に接続する。2026-12-27 に iPhone 実機で表示成功。 |
+| データ共有 | 両端末が同じ API を通じて Mac 上の同じデータベースを読み書きする。 |
+| 稼働条件 | Mac、Lifeolio サーバー、iPhone 用の接続経路が稼働している間に利用できる。 |
 
-Mac側は入力検証・永続化・章データの配信を担当する。ブラウザ側は表示・再生・保存状態を担当し、オフライン画面はMac側の動的なページ描画に依存しない。初版の接続経路は家庭内LANを想定し、信頼済みHTTPSで安定したオリジンを使う方法を実機確認する。
+## iPhone の接続設計
 
-## 3. 画面設計
+Tailscale Serve は、Tailscale のプライベートネットワーク内で、Mac 上のサービスに HTTPS で接続できるようにするリバースプロキシ。iPhone は本人のネットワークに参加し、Serve にアクセスする。Serve はリクエストを Mac 上の Lifeolio に転送する。[Tailscale Serve 公式資料](https://tailscale.com/docs/reference/tailscale-cli/serve)
 
-| 画面 | 遷移と責務 |
+### 通信経路の詳細（現在の構成）
+
+普段の HTTPS 通信に、端末間のプライベート VPN を組み合わせている。Tailscale の管理サーバーはログイン・端末情報・鍵の公開情報・アクセスルール等の配布を担い、Lifeolio の DB を保持しない。
+
+```mermaid
+flowchart LR
+    subgraph Phone["iPhone"]
+        Safari["Safari / PWA"]
+        IOS["iOS ネットワークスタック"]
+        VPNi["Tailscale（WireGuard）"]
+        Safari -->|"HTTPS リクエスト"| IOS -->|"仮想 IP パケット"| VPNi
+    end
+    subgraph Network["Wi-Fi / モバイル通信・インターネット"]
+        Route["直結できる場合は端末間で直接<br/>困難なら Peer Relay / DERP 等で中継"]
+    end
+    subgraph Mac["自宅の Mac"]
+        VPNm["Tailscale（WireGuard）"]
+        Serve["Tailscale Serve<br/>TCP 443 / TLS を終端"]
+        Node["Node.js / Lifeolio API<br/>127.0.0.1:4173"]
+        DB[("SQLite<br/>本棚・教材・学習記録")]
+        VPNm -->|"復号した IP 通信"| Serve
+        Serve -->|"Mac 内 HTTP"| Node
+        Node <-->|"読み書き"| DB
+        Chrome["Chrome / Safari"] -->|"Mac 内 HTTP"| Node
+    end
+    VPNi <-->|"暗号化 WireGuard パケット"| Route
+    Route <-->|"暗号化 WireGuard パケット"| VPNm
+    Control["Tailscale 管理サーバー<br/>端末登録・鍵情報・接続ルール配布"]
+    Control -.-> VPNi
+    Control -.-> VPNm
+```
+
+- **名前解決（DNS）**：iPhone の Safari が Serve の名前を指定。MagicDNS により Mac の Tailscale IP を名前で参照できる。
+- **VPN（ネットワーク層）**：iOS の通信は Tailscale のプライベート経路を通る。WireGuard で暗号化される。通信の条件により直結または中継になり、中継時も暗号化される。直結か中継かはその時の通信状況次第。
+- **HTTPS（アプリケーション通信）**：Safari は TCP 443 の Tailscale Serve に HTTPS 接続する。Serve が証明書を提示し TLS を終端する。Mac 内だけの HTTP で Node.js の `127.0.0.1:4173` に転送する。
+- **データ読み書き**：Node.js が同じ SQLite に対し、画面の取得、`POST /list`、`POST /save` 等を処理。レスポンスは逆経路で Safari へ返る。Mac からは localhost で同じサーバー・SQLite を利用するため、別の DB を同期する必要はない。
+
+関連する公式資料：[MagicDNS](https://tailscale.com/docs/features/magicdns)、[接続方式](https://tailscale.com/docs/reference/connection-types)、[Control plane / Data plane](https://tailscale.com/docs/concepts/control-data-planes)、[Serve](https://tailscale.com/docs/features/tailscale-serve)。個別の Tailscale IP や DNS 名は公開リポジトリに記載しない。
+
+### どこでアクセスを確認するか
+
+1. **Tailscale が接続元を確認する。** iPhone から Serve の URL を開ける端末を、自分の Tailscale ネットワーク内で許可した端末に絞る。ローカル版の Lifeolio はログイン画面を省略しているので、ここで利用者を絞る。
+2. **Serve が Mac 内の Lifeolio に転送する。** Lifeolio は Mac 自身からのみ接続できるアドレス（`127.0.0.1:4173`）で待ち受ける。iPhone が Serve の HTTPS URL を開くと、同じ Mac 上の Serve が通信を Lifeolio に転送する。
+3. **Lifeolio がリクエストの宛先と送信元を確認する。** `Host` はリクエスト先のホスト名。 `Origin` は、ブラウザから保存などのリクエストを送ったページのサイトを示す。たとえば iPhone で Serve の URL を開いて本を保存すると、ブラウザはその HTTPS サイトを `Origin` に入れる。Serve が転送する `Host` とブラウザの `Origin` を照合し、既存のローカル利用と設定した Serve の HTTPS URL の両方からの操作を受け付ける。
+
+### API の接続ルール
+
+ブラウザは、本棚を読み込む `POST /list` と本を保存する `POST /save` を、画面を開いたサイトと同じ宛先に送る。画面と API を同じ URL で提供し、既存の JSON 形式を使う。Lifeolio は引き続き Mac 内の `127.0.0.1:4173` に限定して待ち受ける。
+
+| 接続経路 | Lifeolio で確認する内容 |
 | --- | --- |
-| 本棚 | タイトル・テーマ検索と分類を併用し、章の詳細や取り込みへ進む。該当なしを表示する。 |
-| 取り込み | 新規・既存の本と章を指定し、要約・図解・出典をプレビューして確定する。 |
-| 章の詳細 | 要約、補足、出典、メモ、図解を表示する。接続中はメモ編集と端末保存を行える。 |
-| 復習リスト | 登録した本を一覧し、本の章を開く。登録と解除は本単位で行う。 |
-| 端末に保存した教材 | iPhoneに保存した章を一覧し、開くか解除する。オフライン起動時の入口とする。 |
+| Mac から直接 | `Host` は `127.0.0.1:4173` または `localhost:4173`。API に `Origin` が付く場合は、同じホストとポートの HTTP URL と完全一致すること。 |
+| iPhone から Serve 経由 | 設定された Serve の HTTPS URL 一つを許可する。 `Host` がその URL のホスト名と一致し、API の POST では `Origin` も設定済み HTTPS URL と完全一致すること。 |
+| 検証に失敗 | 許可外の `Host`、不一致の `Origin`、Serve 経由の API POST で `Origin` がない場合は、データを操作する前に `403 Forbidden` を返す。 |
 
-本棚から本・章を選択する。保存済み一覧からは章を直接開く。章を切り替えたり図解タブを離れたりしたら再生を停止する。
+Serve の公開実装では、TCP 上の HTTP バックエンドに元の `Host` を渡し、`Origin` は書き換えない。この挙動に合わせ、SQLite 版では `TAILSCALE_SERVE_ORIGIN` に設定した HTTPS オリジンを照合する。判定には `Host` と `Origin` を使う。端末のアクセス許可は Tailscale のアクセスルールで管理する。Mac 上の Serve からの HTTPS 応答・API の読み取りと iPhone 実機での画面表示を確認済み。iPhone からの記録保存と Mac での再表示は別途確認する。[Tailscale のリバースプロキシ実装](https://github.com/tailscale/tailscale/blob/main/ipn/ipnlocal/serve.go#L1048)
 
-## 4. データ設計
+実装後のテストでは、Mac の直接接続を維持しながら、許可 URL からの閲覧・保存が成功し、許可外の Host や Origin では本が保存されないことを確認する。最後に、Mac の画面を消した状態で iPhone から本を追加し、Mac で再表示できることを確認する。
 
-| 保存先 | エンティティ | 主な属性と関係 |
-| --- | --- | --- |
-| Mac | 本 | ID、タイトル、分類、テーマ。複数の章を持つ。 |
-| Mac | 章 | ID、本ID、章名、表示順。教材とメモのひも付け先。 |
-| Mac | 教材 | ID、章ID、種別、内容、出典、内容の由来。要約・補足・図解を区別する。 |
-| Mac | 読書メモ | ID、章ID、本文、更新日時。気づき、実践、振り返りを記録する。 |
-| Mac | 復習リスト項目 | 本IDと登録日時。本ごとに一件まで。 |
-| iPhone | 保存済みの章 | 本ID、章ID、一覧表示用のタイトル、教材・出典・描画に必要なデータ、保存日時。 |
+### 初回接続の手順（Mac と iPhone）
 
-IDで関連付け、同じ章の端末保存を重複させない。iPhoneのコピーを解除してもMacのデータは保持する。章の更新検知と再取得の挙動は保存仕様で定める。
+Lifeolio を一般公開せず、本人の端末だけから同じ SQLite に接続する。ここでの URL・IP は例示であり、実際のものは各自の設定で確認する。
 
-## 5. 処理設計
+1. Mac に [Tailscale のスタンドアロン版](https://tailscale.com/docs/install/mac) をインストールする。iPhone には [Tailscale iOS 版](https://tailscale.com/docs/install/ios) をインストールし、VPN 構成を許可する。Mac と iPhone は同じ個人アカウント／tailnet でログインする（会社管理のネットワークは使わない）。Mac で必要に応じ Tailscale の Settings から CLI integration をインストールする。
+2. [Tailscale 管理画面](https://login.tailscale.com/admin/machines) で端末を確認し、Lifeolio 用 Mac への TCP 443 を本人の iPhone に限るようにアクセスルールを設定・検証する。初期の全許可ルールを残したまま狭い許可を追加しても制限されない。既存 tailnet 全体のルールを無条件に置き換えず、他の用途への影響を確認して必要な変更だけを行う。[Grants の公式仕様](https://tailscale.com/docs/reference/syntax/grants) を参照。
+3. HTTPS 証明書の発行前に Tailscale 側の Mac の機器名を個人名を含まない名称（例：`lifeolio-mac`）にする。証明書発行時にはホスト名と tailnet DNS 名が公開 CT ログに登録されるため、公開してよい名前を選ぶ。Web アプリの内容が公開されるわけではない。[HTTPS 公式手順](https://tailscale.com/docs/how-to/set-up-https-certificates) を参照。
+4. アクセスルールを確認した後、Mac のターミナルで `tailscale serve --bg http://127.0.0.1:4173` を実行する。必要な場合は表示される公式 HTTPS 有効化画面で本人が承認する。`tailscale serve status` で **tailnet 内のみ**・転送先 `http://127.0.0.1:4173` を確認する。公開用の Funnel は使わない。
+5. Lifeolio リポジトリの `.env` に Serve が表示した HTTPS URL を末尾のスラッシュなしで `TAILSCALE_SERVE_ORIGIN=https://lifeolio-mac.example-tailnet.ts.net` の形式で追加・更新する。他の設定は保持する。`.env` は Git 管理外とする。Lifeolio の待受は既存どおり `127.0.0.1:4173` を維持し、`npm start` で起動する（起動済みなら設定を反映するために再起動）。
+6. iPhone の Tailscale を接続状態にし、Safari で Serve の HTTPS URL を開く。必要なら Safari の共有メニューから「ホーム画面に追加」。Mac の `http://127.0.0.1:4173` で編集した教材が iPhone でも表示されること、実際の復習として登録した記録が Mac の再表示時にも確認できることを検証する。通常利用時の DB に架空の学習記録を追加しない。
+7. Wi-Fi を一時的に切りモバイル通信でも開けること、Tailscale を切ると同じ URL へアクセスできないことを確認する。Mac と Lifeolio サーバーが稼働していることが利用条件。Mac のスリープ・電源断中は利用できない。停止したい場合は、既存用途への影響を確認したうえで該当 Serve の公開を止める（コマンド例：`tailscale serve --https=443 off`）。
 
-| 処理 | 概要 |
-| --- | --- |
-| 教材の取り込み | ファイルを読み込み、形式と必須項目を検証する。読者が取り込み先と内容を確認してから一括保存する。失敗時は理由を示し、既存の章を維持する。 |
-| 章の閲覧と復習 | 本棚から章を取得する。図解は端末で再生し、前後移動、速度変更、一時停止、先頭への移動を提供する。最終ステップで停止する。 |
-| 端末保存 | 接続中に章と関連教材を取得する。オフライン起動に必要なアプリ資産と、章データの書き込みが完了してから一覧に掲載する。取得や書き込みに失敗した場合は再試行できる。 |
-| オフライン閲覧 | PWAを開き直し、端末保存済みの章を読む。未保存の章にはMacに接続して保存するよう案内する。 |
+**現在の検証範囲（2026-12-27）**：許可済み Host／Origin と異なる Host／Origin の拒否を自動テストで確認。Tailscale の設定は本人の iPhone から Mac の TCP 443 に限定し、Serve の tailnet 限定表示、HTTPS 証明書の検証と HTTP 200、既存データの API 読み取り、iPhone 実機の表示成功を確認した。iPhone での保存後の Mac 反映・モバイル回線・Tailscale 切断時の拒否は未確認。
 
-バックエンドの境界は、本棚の取得、教材の取り込み、メモと復習リストの更新、端末保存用の章データ取得に分ける。URL、データ形式、エラー応答は機能仕様で定義する。
+### 本の保存と Mac での再表示
 
-## 6. 外部インターフェース
+```mermaid
+sequenceDiagram
+    actor Phone as iPhone の Safari
+    participant Serve as Mac 上の Tailscale Serve
+    participant App as Mac 上の Lifeolio
+    participant DB as Mac 上の SQLite
+    actor Mac as Mac のブラウザ
 
-入力は利用者が用意したMarkdownと図解データ。文字コードはUTF-8を初期案とし、出典は章名・ページ・Kindle位置情報など判明している項目を入力できる。ChatGPTとのやり取りはアプリ外で完結する。バックアップの形式と復元手順は運用仕様で定める。
+    Phone->>Serve: HTTPS URL で本棚を開く
+    Note over Phone,Serve: Tailscale のアクセスルールで接続できる端末を制限
+    Serve->>App: Mac 内の 127.0.0.1:4173 に転送
+    App->>DB: 本棚を読み込む
+    DB-->>App: 本棚データ
+    App-->>Phone: Serve 経由で本棚を返す
+    Phone->>Serve: 本を保存する
+    Serve->>App: 保存リクエストを転送
+    Note over Serve,App: Lifeolio が設定済みの Host・Origin を確認
+    App->>DB: 本を保存
+    App-->>Phone: Serve 経由で保存完了を返す
+    Mac->>App: 本棚を開き直す（localhost）
+    App->>DB: 同じ本棚を読み込む
+    DB-->>App: 追加した本を含むデータ
+    App-->>Mac: 更新された本棚を返す
+```
 
-## 7. 非機能設計
+この図は現在の構成での保存フロー。iPhone からの保存と Mac での再表示は、次に実際の学習記録を登録した時に確認する。架空の記録を実運用 DB に追加しない。
 
-- **アクセスとプライバシー**。利用者一人を対象とし、Macと許可した端末からのアクセスに限定する。家庭内LANでの認証・アクセス制限は接続方式と合わせて決める。Markdownや図解からの任意スクリプト実行と意図しない外部参照を防ぐ。
-- **性能と操作性**。本棚は一覧に必要な情報を取得し、本文は章を開くときに読み込む。Macでのキーボード操作と、iPhoneで出典や再生操作まで横スクロールせず使えることを確認する。
-- **運用とバックアップ**。個人データはGit管理外のデータ領域に置く。Mac側のデータをバックアップ対象とし、iPhoneの章データはMacから再取得できるようにする。
-- **検証**。要件IDを仕様とテストに引き継ぐ。端末保存とオフライン起動はiPhone実機で、通信を切りMacをスリープさせて確認する。
+## クラウド構成例
 
-## 8. ディレクトリ構成案
+**クラウドへのデプロイは現時点で予定していません。**
 
-`docs/`に要件定義・概要設計、`specs/<feature>/`に機能仕様・計画・タスク、`mock/`にレビューモック、`src/`にアプリとサーバー処理、`public/`にPWA用の公開資産、`data/`にGit管理外の実データを配置する。
-
-## 9. 設計上の判断
-
-- Macを保存元、iPhoneを閲覧用の章コピーとする。端末間の編集競合を扱わずに、外出中の学習を実現する。
-- 図解は定義済みのデータをアプリが描画する案を優先する。オフラインで必要な資産を特定しやすく、読み込んだ教材の処理をアプリ側で管理できる。
-- PWAの画面資産と章データの保存を分ける。章を解除してもオフライン起動用の画面資産を維持できる。
-
-## 10. 未決事項
-
-- iPhoneから利用するHTTPS接続方式、単独利用向けのアクセス制限、対応OS・ブラウザ。
-- 図解のデータ形式、単体HTMLを扱う場合の範囲、再取り込み時の更新・重複判定。
-- 保存済みの章の更新方法、端末上のデータを失った場合の案内、Macのバックアップと復元手順。
-- KindleからChatGPTに共有する資料の作り方。実践項目の期限管理、章ごとの復習登録、オフライン編集は必要性を別途確認する。
-
-## 11. 要件トレーサビリティ
-
-| 要件 | 設計箇所 |
-| --- | --- |
-| FR-01〜FR-03 | 本棚・取り込み・章の詳細、Mac側の保存、教材取り込みフロー |
-| FR-04〜FR-05 | 図解の端末内再生、読書メモと本単位の復習 |
-| FR-06〜FR-08 | 章の端末保存、保存済み一覧、失敗時の再試行と解除 |
-| NFR-01〜NFR-02 | Mac上のサーバーと、iPhoneのPWA・ローカル保存 |
-| NFR-03〜NFR-05 | アクセスとプライバシー、操作性、実機検証 |
-
-## 12. 次の開発ステップ
-
-1. PWAの接続・インストール・オフライン起動を実機で検証する条件を決める。
-2. 取り込み、章の閲覧、端末保存を機能仕様に落とし、受け入れ条件を対応付ける。
-3. 図解、メモ、復習リストを含む実装単位とテストを整理する。[初回実装の順序案](plans/first-release.md)はこの段階で見直す。
+将来 Mac の電源を切った状態でも利用する場合は、Render などで Node.js を動かし、Supabase Auth と PostgreSQL で本人認証とデータ保存を行う構成を比較対象とする。クラウド版へ切り替える場合は、認証と所有者ごとのアクセス制御を確認してから既存の SQLite データを移行する。

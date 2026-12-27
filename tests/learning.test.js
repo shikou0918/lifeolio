@@ -3,13 +3,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   day,
+  dashboard,
   monday,
   summary,
   source,
   path,
+  flow,
   due,
   valid,
 } from "../learning/model.js";
+import { savedLessons } from "../dist/learning/library.js";
 import { PGlite } from "@electric-sql/pglite";
 import { readFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
@@ -38,6 +41,26 @@ test("L01 L03 L05 入力と図の境界", () => {
     }),
   );
 });
+const flowFixture = {
+  type: "flow",
+  groups: [
+    { title: "Chrome", nodes: [{ id: "app", label: "Application" }] },
+    { title: "macOS", nodes: [{ id: "os", label: "TCP" }] },
+  ],
+  frames: [
+    { title: "Create", detail: "Create a socket", active: ["app"] },
+    { title: "Connect", detail: "Request TCP", active: ["app", "os"] },
+  ],
+};
+test("Structured diagram revisions preserve the original lesson identity", () => {
+  assert.ok(flow(flowFixture));
+  assert.equal(flow({ ...flowFixture, frames: [{ title: "bad", detail: "bad", active: ["other"] }, flowFixture.frames[1]] }), false);
+  const original = { id: crypto.randomUUID(), kind: "lesson", time: Date.now(), theme: "original", chapter: "a", diagram: { type: "dns" } };
+  const revision = { ...original, id: crypto.randomUUID(), time: original.time + 1, revisionOf: original.id, theme: "ignored", diagram: flowFixture };
+  assert.deepEqual(savedLessons([original, revision]), [{ ...original, diagram: flowFixture }]);
+  assert.deepEqual(savedLessons([original, { ...revision, chapter: "b" }]), [original]);
+  assert.deepEqual(savedLessons([original, { ...revision, diagram: { type: "bad" } }]), [original]);
+});
 test("L04 L05 L08 JST 月曜境界、再挑戦、休養、0分", () => {
   const time = Date.parse("2026-12-20T15:00Z"),
     d = day(time);
@@ -62,6 +85,47 @@ test("L04 L05 L08 JST 月曜境界、再挑戦、休養、0分", () => {
     status: "記録済み",
   });
   assert.equal(due(rows, "x"), d + 2);
+});
+test("学習グラフ: JST日別・週別、休養・0分・未評価・未記録の分離", () => {
+  const mondayTime = Date.parse("2026-12-20T15:00Z");
+  const dayMs = 86400000;
+  const now = mondayTime + 2 * dayMs + 3600000;
+  const study = (time, minutes, result) => ({ kind: "study", time, minutes, result });
+  const rows = [
+    study(mondayTime - 1, 50, true),
+    study(mondayTime, 10, false),
+    study(mondayTime + 1, 20, true),
+    { kind: "rest", time: mondayTime },
+    { kind: "rest", time: mondayTime + dayMs },
+    study(mondayTime + 2 * dayMs, 0, null),
+    study(mondayTime + 3 * dayMs, 50, true), // future dates excluded
+    study(mondayTime - 29 * dayMs, 100, true), // outside four-week range
+    { kind: "lesson", time: mondayTime },
+  ];
+  const week = dashboard(rows, "week", now);
+  assert.equal(week.length, 7);
+  assert.deepEqual(week.map(({ count, minutes, yes, no }) => [count, minutes, yes, no]), [
+    [2, 30, 1, 1], [0, 0, 0, 0], [1, 0, 0, 0],
+    [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0],
+  ]);
+  assert.equal(week[0].studiedDays, 1);
+  assert.equal(week[0].restDays, 0);
+  assert.equal(week[1].restDays, 1);
+  assert.equal(week[2].studiedDays, 1);
+  assert.equal(week[3].future, true);
+  const unrecorded = dashboard([], "week", now);
+  assert.equal(unrecorded[0].missingDays, 1);
+  assert.equal(unrecorded[3].missingDays, 0);
+  const weeks = dashboard(rows, "four-weeks", now);
+  assert.equal(weeks.length, 4);
+  assert.equal(weeks[0].first, day(mondayTime) - 21);
+  assert.deepEqual(weeks.map(({ count, minutes, yes, no }) => [count, minutes, yes, no]), [
+    [0, 0, 0, 0], [0, 0, 0, 0], [1, 50, 1, 0], [3, 30, 1, 1],
+  ]);
+  assert.deepEqual(
+    [weeks[3].studiedDays, weeks[3].restDays, weeks[3].missingDays],
+    [2, 1, 0],
+  );
 });
 test("L07 PostgreSQL RLS 分離", async (t) => {
   const db = new PGlite();
@@ -121,6 +185,15 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
     return p;
   }
   const p = await openHome(1200);
+  await p.click("[data-action=review]");
+  await p.waitForSelector("#dashboard");
+  assert.deepEqual(await p.locator(".dash-total").allTextContents(), ["— 回", "— 分", "—"]);
+  assert.equal(await p.locator(".dash-bars progress").count(), 0);
+  await p.click("[data-dash-period=four-weeks]");
+  assert.equal(await p.locator(".dash-count .dash-bucket").count(), 4);
+  await p.click("[data-dash-period=week]");
+  await p.click("[data-action=home]");
+  await p.waitForSelector(".shelves");
   await p.click("[data-action=ask]");
   await p.click("#ask button");
   await p.click("[data-action=hit]");
@@ -159,14 +232,48 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
-  await p.click("[data-action=home]");
+  // Review refreshes directly from the server, without reopening the shelf.
   await p.click("[data-action=review]");
-  await p.getByText("10 分", { exact: true }).waitFor();
+  await p.locator(".stats b").nth(1).getByText("10 分", { exact: true }).waitFor();
   assert.deepEqual(await p.locator(".stats b").allTextContents(), [
     "2 回",
     "10 分",
     "1 回",
   ]);
+  assert.deepEqual(await p.locator(".dash-total").allTextContents(), ["2 回", "10 分", "50%"]);
+  assert.match(await p.locator(".dash-breakdown").textContent(), /できた 1件 \/ 評価 2件/);
+  assert.equal(await p.locator(".dash-count progress").getAttribute("value"), "2");
+  assert.equal(await p.locator(".dash-minutes progress").getAttribute("value"), "10");
+  assert.equal(await p.locator(".dash-understanding progress").getAttribute("value"), "1");
+  await p.click("[data-dash-period=four-weeks]");
+  assert.equal(await p.locator(".dash-count .dash-bucket").count(), 4);
+  assert.deepEqual(await p.locator(".dash-total").allTextContents(), ["2 回", "10 分", "50%"]);
+  assert.equal(await p.locator("[data-dash-period=four-weeks]").getAttribute("aria-pressed"), "true");
+  await mobile.click("[data-action=review]");
+  await mobile.waitForSelector("#dashboard");
+  assert.equal(await mobile.locator(".dash-count .dash-bucket").count(), 7);
+  await mobile.click("[data-dash-period=four-weeks]");
+  assert.equal(await mobile.locator(".dash-count .dash-bucket").count(), 4);
+  assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await mobile.click("[data-action=home]");
+  const rows = await (await p.request.post(url + "/list", { data: {} })).json();
+  const original = rows.find((r) => r.kind === "lesson");
+  const revision = { ...original, id: crypto.randomUUID(), time: Date.now(), revisionOf: original.id, diagram: flowFixture };
+  const response = await p.request.post(url + "/save", { data: revision });
+  assert.equal(response.status(), 200);
+  await mobile.reload();
+  await mobile.waitForSelector("#cards button");
+  await mobile.click("#cards button");
+  assert.equal(await mobile.locator(".flow-group").count(), 2);
+  assert.equal(await mobile.locator(".flow-count").textContent(), "1 / 2");
+  await mobile.locator("[data-flow=next]").click();
+  assert.equal(await mobile.locator(".flow-count").textContent(), "2 / 2");
+  await mobile.locator("[data-flow=prev]").click();
+  assert.equal(await mobile.locator(".flow-count").textContent(), "1 / 2");
+  await mobile.locator("[data-flow=play]").click();
+  await mobile.waitForFunction(() => document.querySelector(".flow-count")?.textContent === "2 / 2");
+  await mobile.locator("[data-flow=reset]").click();
+  assert.equal(await mobile.locator(".flow-count").textContent(), "1 / 2");
   await p.route("**/list", async (route) => {
     const list = await (await route.fetch()).json();
     for (const row of list)

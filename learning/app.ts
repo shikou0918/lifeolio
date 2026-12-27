@@ -96,7 +96,10 @@ document.addEventListener("click", (e) => {
       history.pushState(null, "", "#shelf");
       await refresh();
     }
-    if (action === "review") go("review");
+    if (action === "review") {
+      if (location.hash !== "#review") history.pushState(null, "", "#review");
+      await refresh();
+    }
     if (action === "addBook") bookshelf.editor();
     if (action === "ask") study.ask();
     if (action === "rest") {

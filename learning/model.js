@@ -60,6 +60,36 @@ export function path(d, hit) {
     return d.nodes;
   return null;
 }
+// Constrain the structured diagram before rendering untrusted lesson data.
+export function flow(d) {
+  if (
+    d?.type !== "flow" ||
+    !Array.isArray(d.groups) ||
+    d.groups.length < 2 ||
+    d.groups.length > 6 ||
+    !Array.isArray(d.frames) ||
+    d.frames.length < 2 ||
+    d.frames.length > 12
+  ) return false;
+  const nonempty = (value, max) => str(value, max) && !!value.trim();
+  const ids = new Set();
+  for (const group of d.groups) {
+    if (!group || !nonempty(group.title, 80) || !Array.isArray(group.nodes) ||
+        !group.nodes.length || group.nodes.length > 7) return false;
+    for (const node of group.nodes) {
+      if (!node || !nonempty(node.id, 40) || ids.has(node.id) ||
+          !nonempty(node.label, 64) ||
+          (node.detail !== undefined && !str(node.detail, 160))) return false;
+      ids.add(node.id);
+    }
+  }
+  return d.frames.every((frame) =>
+    frame && nonempty(frame.title, 80) && nonempty(frame.detail, 420) &&
+    Array.isArray(frame.active) && frame.active.length > 0 &&
+    frame.active.length <= ids.size &&
+    frame.active.every((id) => ids.has(id))
+  );
+}
 export const coverOK = (value) =>
   typeof value === "string" &&
   value.length <= 76000 &&
@@ -87,7 +117,10 @@ export function valid(e) {
     );
   if (e.kind === "rest") return true;
   if (e.kind === "lesson")
-    return source(e) && lesson(e) && typeof e.sample === "boolean";
+    return source(e) && lesson(e) && typeof e.sample === "boolean" &&
+      (e.revisionOf === undefined ||
+        (/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(e.revisionOf) &&
+          e.revisionOf !== e.id && flow(e.diagram)));
   return (
     e.kind === "study" &&
     typeof e.parent === "string" &&
@@ -142,4 +175,48 @@ export function summary(rows, now = Date.now()) {
         ? "休養"
         : "未記録",
   };
+}
+
+// Buckets count only records actually saved, in Japan time (Monday start).
+// A time-only study counts even when minutes is zero; it does not count as an
+// answer. A rest record is not a study, and study takes precedence on that day.
+export function dashboard(rows, period = "week", now = Date.now()) {
+  const today = day(now);
+  const currentMonday = monday(today);
+  const size = period === "four-weeks" ? 7 : 1;
+  const length = period === "four-weeks" ? 4 : 7;
+  const start = currentMonday - (period === "four-weeks" ? 21 : 0);
+  const byDay = new Map();
+  for (const row of rows) {
+    const date = day(row.time);
+    if (date < start || date > today || !["study", "rest"].includes(row.kind))
+      continue;
+    const list = byDay.get(date) || [];
+    list.push(row);
+    byDay.set(date, list);
+  }
+  return Array.from({ length }, (_, i) => {
+    const first = start + i * size;
+    const end = first + size - 1;
+    let count = 0, minutes = 0, yes = 0, no = 0;
+    let studiedDays = 0, restDays = 0, missingDays = 0;
+    for (let date = first; date <= Math.min(end, today); date++) {
+      const records = byDay.get(date) || [];
+      const studies = records.filter((row) => row.kind === "study");
+      if (studies.length) {
+        studiedDays++;
+        for (const study of studies) {
+          count++;
+          minutes += study.minutes;
+          if (study.result === true) yes++;
+          if (study.result === false) no++;
+        }
+      } else if (records.some((row) => row.kind === "rest")) restDays++;
+      else missingDays++;
+    }
+    return {
+      first, end, future: first > today, studiedDays, restDays, missingDays,
+      count, minutes, yes, no,
+    };
+  });
 }

@@ -230,6 +230,15 @@ createServer(async (req, res) => {
       )
         return send(403, {});
       if (
+        input.kind === "lesson" &&
+        input.revisionOf &&
+        !rows.some((x) =>
+          x.kind === "lesson" && !x.revisionOf &&
+          x.id === input.revisionOf && x.chapter === input.chapter
+        )
+      )
+        return send(403, {});
+      if (
         input.kind === "revision" &&
         !rows.some((x) => x.kind === "chapter" && x.id === input.parent)
       )

@@ -1,7 +1,23 @@
 import type { Book, Chapter, Entry } from "./types.js";
+import { flow } from "./model.js";
 
-export const savedLessons = (rows: Entry[]) =>
-  rows.filter((row) => row.kind === "lesson").sort((a, b) => b.time - a.time);
+// A diagram revision is appended as a lesson event. Keep the original identity
+// and study history; only the latest valid diagram supersedes the old one.
+export function savedLessons(rows: Entry[]) {
+  const lessons = rows.filter((row) => row.kind === "lesson");
+  const revisions = lessons
+    .filter((row) => row.revisionOf && flow(row.diagram))
+    .sort((a, b) => b.time - a.time || a.id.localeCompare(b.id));
+  return lessons
+    .filter((row) => !row.revisionOf)
+    .map((row) => {
+      const revision = revisions.find(
+        (r) => r.revisionOf === row.id && r.chapter === row.chapter,
+      );
+      return revision ? { ...row, diagram: revision.diagram } : row;
+    })
+    .sort((a, b) => b.time - a.time);
+}
 
 export function library(rows: Entry[]): Book[] {
   const ordered = rows.slice().sort((a, b) => a.time - b.time);

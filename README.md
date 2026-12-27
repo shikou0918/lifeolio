@@ -91,7 +91,7 @@ Google Chrome をインストールし、`npm ci` の実行後にリポジトリ
 
 ## Mac でホスティング
 
-当面は Mac 上の Node.js と SQLite で運用します。iPhone から同じ本棚に接続する Tailscale Serve の設定は準備中です。クラウドへのデプロイは現時点で予定していません。[Lifeolio の概要設計と構成図](docs/lifeolio-overview-design.md)
+当面は Mac 上の Node.js と SQLite で運用します。iPhone から同じ本棚に接続する Tailscale Serve を設定し、実機での表示を確認済みです。本人の端末に限定したネットワーク内で利用します。クラウドへのデプロイは現時点で予定していません。[Lifeolio の概要設計と構成図](docs/overview-design.md)
 
 Serve を使う場合は、許可する端末を tailnet のアクセスルールで絞り、`tailscale serve http://127.0.0.1:4173` を実行します。表示された HTTPS URL を末尾のスラッシュなしで `.env` の `TAILSCALE_SERVE_ORIGIN` に設定し、Lifeolio を再起動します。
 
@@ -101,4 +101,4 @@ Serve を使う場合は、許可する端末を tailnet のアクセスルー�
 
 [Lifeolio の要件定義](docs/requirements.md) に、合意した機能構成、利用フロー、本棚の受け入れ条件と未決事項をまとめています。
 
-Reading Lab 時代の参考資料は [旧要件定義](docs/reading-lab-requirements.md)・[旧概要設計](docs/overview-design.md)・[旧開発原則](docs/reading-lab-constitution.md) です。
+Reading Lab 時代の参考資料は [旧要件定義](docs/reading-lab-requirements.md)・[旧概要設計](docs/reading-lab-overview-design.md)・[旧開発原則](docs/reading-lab-constitution.md) です。

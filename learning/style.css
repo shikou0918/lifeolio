@@ -639,3 +639,130 @@ body:has(.shelf-head) {
   object-fit: contain;
   margin-bottom: 8px;
 }
+
+/* Grouped, data-driven flow: an accessible, manually controlled diagram. */
+.flow-stage {
+  margin: 24px 0;
+  border: 1px solid var(--line);
+  padding: clamp(12px, 2vw, 24px);
+  border-radius: 16px;
+}
+.flow-stage h2 { margin-top: 0; }
+.flow-instruction, .flow-legend { font-size: 13px; color: var(--muted); }
+.flow-caption {
+  border-left: 4px solid #408165;
+  border-radius: 8px;
+  background: #e8f3eb;
+  color: #233b2d;
+  padding: 12px 14px;
+  min-height: 116px;
+}
+.flow-count { display: block; color: #3d6654; font-weight: 700; }
+.flow-title { display: block; font-size: 17px; }
+.flow-detail { margin: 6px 0 0; font-size: 14px; line-height: 1.6; }
+.flow-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; }
+.flow-controls button { flex: 1 1 auto; min-height: 44px; padding: 8px 10px; font-size: 13px; }
+.flow-controls button:first-child { background: #305843; color: white; }
+.flow-controls button:disabled { opacity: 0.45; cursor: not-allowed; }
+.flow-progress { display: block; width: 100%; height: 10px; margin-bottom: 18px; accent-color: #408165; }
+.flow-groups { display: flex; gap: 5px; align-items: stretch; }
+.flow-group {
+  --group-color: #3269a5;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 10px;
+  border: 2px solid var(--group-color);
+  border-radius: 12px;
+  background: #f0f6ff;
+  color: #24303d;
+}
+.flow-group.tone-1 { --group-color: #6857a3; background: #f3effd; }
+.flow-group.tone-2 { --group-color: #a06b29; background: #fff5e3; }
+.flow-group.tone-3 { --group-color: #37805e; background: #edfaf1; }
+.flow-group.tone-4 { --group-color: #9c517c; background: #fff0f7; }
+.flow-group.tone-5 { --group-color: #476775; background: #eef7f9; }
+.flow-group h3 { font-size: 13px; color: var(--group-color); margin: 0 0 10px; line-height: 1.4; overflow-wrap: anywhere; }
+.flow-group ol { list-style: none; padding: 0; margin: 0; display: grid; gap: 7px; }
+.flow-node {
+  background: #fff;
+  border: 1px solid #bdc7cf;
+  border-radius: 8px;
+  padding: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  transition: background 220ms, box-shadow 220ms, border-color 220ms;
+  position: relative;
+  overflow-wrap: anywhere;
+}
+.flow-node strong { display: block; font-size: 13px; }
+.flow-node small { display: block; font-size: 11px; color: #415568; margin-top: 4px; }
+.flow-node.flow-active { border: 2px solid #387959; padding: 7px; background: #e5f5e8; box-shadow: 0 0 0 3px #407e6040; }
+.flow-node.flow-pulse {
+  animation: flow-pulse 650ms ease-out both;
+}
+@keyframes flow-pulse {
+  0% { box-shadow: 0 0 0 1px #407e6030; }
+  45% { box-shadow: 0 0 0 6px #407e6080; background: #c1ead0; }
+  100% { box-shadow: 0 0 0 3px #407e6040; }
+}
+.flow-node.flow-active::before { content: "● "; color: #387959; font-size: 12px; }
+.flow-connector { align-self: center; flex: none; font-size: 22px; font-weight: 700; color: #5c7768; }
+.flow-legend { margin: 12px 0 0; }
+.flow-legend span { color: #387959; }
+@media (max-width: 720px) {
+  .flow-groups { flex-direction: column; gap: 8px; }
+  .flow-connector { transform: rotate(90deg); line-height: 1.1; }
+  .flow-group h3 { font-size: 15px; }
+  .flow-group ol { grid-template-columns: repeat(auto-fit, minmax(min(100%, 124px), 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flow-node { transition: none; }
+  .flow-node.flow-pulse { animation: none; }
+}
+
+/* Real study-log trends; native progress bars render without inline styles. */
+.learning-dashboard { padding: clamp(16px, 3vw, 28px); }
+.dash-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.dash-heading h2 { margin: 6px 0 0; }
+.dash-range { display: flex; gap: 5px; flex-wrap: wrap; }
+.dash-range button { padding: 8px 12px; min-height: 44px; font-size: 13px; }
+.dash-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.dash-chart { min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 14px 12px; display: flex; flex-direction: column; }
+.dash-chart h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.dash-total { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 3px 0; line-height: 1.3; }
+.dash-total small { font-size: 12px; font-weight: 500; }
+.dash-breakdown { font-size: 11px; min-height: 20px; }
+.dash-bars { padding: 0; margin: 12px 0; list-style: none; display: grid; gap: 8px; }
+.dash-bucket { display: grid; grid-template-columns: max-content minmax(16px, 1fr) max-content; align-items: center; gap: 6px; font-size: 11px; font-variant-numeric: tabular-nums; min-height: 25px; }
+.dash-date { color: var(--muted); white-space: nowrap; }
+.dash-bucket strong { white-space: nowrap; font-weight: 650; }
+.dash-bucket small { font-size: 11px; white-space: nowrap; }
+.dash-bucket progress { width: 100%; height: 10px; border: 0; border-radius: 5px; overflow: hidden; appearance: none; -webkit-appearance: none; background: #e3e9e4; }
+.dash-bucket progress::-webkit-progress-bar { background: #e3e9e4; border-radius: 5px; }
+.dash-bucket progress::-webkit-progress-value { background: #62866e; border-radius: 5px; }
+.dash-bucket progress::-moz-progress-bar { background: #62866e; border-radius: 5px; }
+.dash-minutes progress::-webkit-progress-value { background: #4f829d; }
+.dash-minutes progress::-moz-progress-bar { background: #4f829d; }
+.dash-understanding progress::-webkit-progress-value { background: #a78346; }
+.dash-understanding progress::-moz-progress-bar { background: #a78346; }
+.dash-no-record { height: 0; border-top: 1px dashed var(--line); }
+.dash-note { font-size: 12px; line-height: 1.6; color: var(--muted); margin: 8px 0; }
+.dash-chart .dash-note { margin: auto 0 0; }
+@media (max-width: 850px) {
+  .dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dash-understanding { grid-column: 1 / -1; }
+}
+@media (max-width: 560px) {
+  .dash-grid { grid-template-columns: minmax(0, 1fr); }
+  .dash-chart { padding: 14px; }
+  .dash-bucket { font-size: 12px; gap: 10px; min-height: 27px; }
+}
+@media (prefers-color-scheme: dark) {
+  .dash-bucket progress, .dash-bucket progress::-webkit-progress-bar { background: #354a3c; }
+  .dash-bucket progress::-webkit-progress-value { background: #93bd9e; }
+  .dash-bucket progress::-moz-progress-bar { background: #93bd9e; }
+  .dash-minutes progress::-webkit-progress-value { background: #8dc5dc; }
+  .dash-minutes progress::-moz-progress-bar { background: #8dc5dc; }
+  .dash-understanding progress::-webkit-progress-value { background: #d0af70; }
+  .dash-understanding progress::-moz-progress-bar { background: #d0af70; }
+}
