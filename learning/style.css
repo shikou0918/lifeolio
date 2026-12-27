@@ -236,6 +236,16 @@ button[aria-pressed="true"] {
   background: #365b45;
   color: white;
 }
+:root:has(.shelf-head) {
+  background: #f3eee4;
+  color: #30281e;
+  --line: #dcd1c0;
+  --shelf-accent: #805739;
+  --shelf-surface: #fbf6ed;
+}
+body:has(.shelf-head) {
+  --muted: #665b4c;
+}
 .shelf-head {
   display: flex;
   justify-content: space-between;
@@ -252,6 +262,16 @@ button[aria-pressed="true"] {
 .shelf-head .tag {
   border: 0;
   padding: 0;
+  color: var(--muted);
+}
+.shelf-head .primary,
+.shelf-tools button[aria-pressed="true"] {
+  background: var(--shelf-accent);
+  border-color: var(--shelf-accent);
+  color: white;
+}
+.shelf-tools button[aria-pressed="false"] {
+  background: var(--shelf-surface);
 }
 .shelf-tools {
   display: flex;
@@ -269,12 +289,12 @@ button[aria-pressed="true"] {
   --wood:
     repeating-linear-gradient(
       2deg,
-      #763d1710 0px,
+      #8057390a 0px,
       transparent 2px 5px,
-      #ffe0aa18 6px,
+      #fbf6ed50 6px,
       transparent 8px 13px
     ),
-    repeating-linear-gradient(-1deg, #ad652b15 0 1px, transparent 2px 7px);
+    repeating-linear-gradient(-1deg, #8057390c 0 1px, transparent 2px 7px);
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   grid-auto-rows: var(--row);
@@ -285,34 +305,34 @@ button[aria-pressed="true"] {
   background:
     linear-gradient(
       90deg,
-      #3c1f0a55,
+      #80573922,
       transparent 5%,
       transparent 95%,
-      #3c1f0a55
+      #80573922
     ),
     repeating-linear-gradient(
       to top,
-      #75401f 0 2px,
-      #a56536 3px,
-      #c58950 15px,
-      #f5d6ac 16px,
-      #dca775 18px,
-      #ba8654 31px,
-      #754321 33px,
-      #5b341530 39px,
+      #9c7858 0 2px,
+      #b59475 3px,
+      #c4a789 15px,
+      #ece0ce 16px,
+      #ddc7ad 18px,
+      #cfb396 31px,
+      #a8896d 33px,
+      #80573920 39px,
       transparent 75px,
       transparent calc(var(--row) - 45px),
-      #40200a66 var(--row)
+      #80573928 var(--row)
     ),
-    var(--wood), #e1bf98;
-  border: 12px solid #b37c4b;
-  border-top: 15px solid #cb9560;
+    var(--wood), #eae0cf;
+  border: 12px solid #ccb69e;
+  border-top: 15px solid #d9c6af;
   border-bottom: 0;
   border-radius: 6px;
   box-shadow:
-    0 2px 2px #57301166,
-    0 15px 22px -10px #55352050,
-    inset 0 2px 3px #381a0c80;
+    0 2px 2px #80573926,
+    0 15px 22px -10px #80573936,
+    inset 0 2px 3px #80573930;
 }
 .volume {
   min-width: 0;
@@ -325,7 +345,7 @@ button[aria-pressed="true"] {
   position: absolute;
   inset: auto -6% -4px;
   height: 11px;
-  background: #24140888;
+  background: #30281e50;
   filter: blur(4px);
   border-radius: 50%;
 }
@@ -574,8 +594,8 @@ button[aria-pressed="true"] {
   bottom: 6%;
   padding: 2px 5px;
   border-radius: 4px;
-  background: #241a12;
-  color: #fff9e5;
+  background: var(--shelf-accent);
+  color: var(--shelf-surface);
   font-size: 12px;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
