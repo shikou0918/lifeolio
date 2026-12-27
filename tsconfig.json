@@ -6,9 +6,10 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "strict": true,
     "allowJs": true,
-    "rootDir": "learning",
-    "outDir": "dist/learning",
+    "rootDir": ".",
+    "outDir": "dist",
+    "types": ["node"],
     "noEmitOnError": true
   },
-  "include": ["learning/*.ts"]
+  "include": ["*.ts", "learning/*.ts"]
 }

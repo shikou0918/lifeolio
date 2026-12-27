@@ -1,5 +1,5 @@
 // Searches are explicit. Only fixed Open Library endpoints receive the query.
-async function request(url) {
+async function request(url: string) {
   const r = await fetch(url, {
     signal: AbortSignal.timeout(8500),
     headers: {
@@ -10,7 +10,7 @@ async function request(url) {
   if (!r.ok) throw Error("Book lookup unavailable");
   return r;
 }
-export function isbn13(text) {
+export function isbn13(text: string) {
   const code = text
     .normalize("NFKC")
     .replace(/^ISBN(?:-1[03])?\s*:?/i, "")
@@ -36,7 +36,7 @@ export function isbn13(text) {
     ? result
     : false;
 }
-async function loadCover(id) {
+async function loadCover(id: string) {
   const response = await request(
     "https://covers.openlibrary.org/b/" + id + "-M.jpg?default=false",
   );
@@ -54,20 +54,31 @@ async function loadCover(id) {
     return null;
   return "data:image/jpeg;base64," + bytes.toString("base64");
 }
-export async function searchCovers(query) {
+interface Edition {
+  cover_i?: number;
+  title?: string;
+  author_name?: string[];
+}
+
+export async function searchCovers(query: string) {
   const isbn = isbn13(query);
   if (isbn === false) return { invalid: true };
   const params = new URLSearchParams(
-    isbn ? { isbn, limit: 1 } : { title: query, limit: 6 },
+    isbn ? { isbn, limit: "1" } : { title: query, limit: "6" },
   );
   const response = await request(
     "https://openlibrary.org/search.json?" + params,
   );
-  const docs = response ? (await response.json()).docs : [];
+  const docs: Edition[] = response ? (await response.json()).docs : [];
   const candidates = isbn
     ? [docs[0] || {}]
     : docs
-        .filter((x) => Number.isSafeInteger(x.cover_i) && x.cover_i > 0)
+        .filter(
+          (x) =>
+            typeof x.cover_i === "number" &&
+            Number.isSafeInteger(x.cover_i) &&
+            x.cover_i > 0,
+        )
         .slice(0, 4);
   const results = await Promise.allSettled(
     candidates.map(async (doc) => {
@@ -85,5 +96,9 @@ export async function searchCovers(query) {
   );
   if (results.length && results.every((x) => x.status === "rejected"))
     throw Error("Cover download failed");
-  return { items: results.map((x) => x.value).filter(Boolean) };
+  return {
+    items: results.flatMap((x) =>
+      x.status === "fulfilled" && x.value ? [x.value] : [],
+    ),
+  };
 }

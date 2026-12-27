@@ -57,10 +57,10 @@ lifeolio/
 ├── README.md                # プロジェクト概要と起動手順
 ├── package.json             # 実行コマンドと依存関係
 ├── package-lock.json        # 依存パッケージのバージョンを固定
-├── tsconfig.json            # ブラウザ側 TypeScript のビルド設定
-├── server.js                # HTTP サーバー、認証、教材生成 API
-├── covers.js                # 書名・ISBN から表紙を検索
-├── storage.js               # SQLite と Supabase への読み書き
+├── tsconfig.json            # TypeScript のビルド設定
+├── server.ts                # HTTP サーバー、認証、教材生成 API
+├── covers.ts                # 書名・ISBN から表紙を検索
+├── storage.ts               # SQLite と Supabase への読み書き
 ├── learning/                # Learning MVP の画面と学習ロジック
 │   ├── index.html           # 画面の入口
 │   ├── app.ts               # 起動、画面遷移、共通の画面状態
@@ -83,7 +83,7 @@ lifeolio/
 └── mock/                    # 旧 Reading Lab の操作モック
 ```
 
-学習画面は `mock/style.css` も共通スタイルとして読み込みます。`npm start` と `npm test` は実行前にブラウザ側の型を検査し、`dist/learning/` に配信用 JavaScript を生成します。型検査とビルドだけを行うには `npm run build` を実行します。生成物とローカル試用時の `data/learning.sqlite` は Git の管理対象外です。
+学習画面は `mock/style.css` も共通スタイルとして読み込みます。`npm start` と `npm test` は実行前に型を検査し、`dist/` にサーバー実行用とブラウザ配信用の JavaScript を生成します。型検査とビルドだけを行うには `npm run build` を実行します。生成物とローカル試用時の `data/learning.sqlite` は Git の管理対象外です。
 
 ## テスト
 

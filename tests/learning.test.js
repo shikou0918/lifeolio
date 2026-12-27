@@ -1,4 +1,4 @@
-import { isbn13 } from "../covers.js";
+import { isbn13 } from "../dist/covers.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -100,7 +100,7 @@ test("L07 PostgreSQL RLS 分離", async (t) => {
     await assert.rejects(db.exec(statement), /permission denied/);
 });
 test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返り", async (t) => {
-  const server = spawn(process.execPath, ["server.js"], {
+  const server = spawn(process.execPath, ["dist/server.js"], {
     env: { PATH: process.env.PATH, PORT: "0", TEST_DB: ":memory:" },
   });
   t.after(() => server.kill());
@@ -274,7 +274,7 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
   await other.waitForSelector("#save");
 });
 test("Supabase は未ログイン時に学習記録へのアクセスを拒否", async (t) => {
-  const server = spawn(process.execPath, ["server.js"], {
+  const server = spawn(process.execPath, ["dist/server.js"], {
     env: {
       PATH: process.env.PATH,
       PORT: "0",
@@ -303,7 +303,7 @@ test("Supabase は未ログイン時に学習記録へのアクセスを拒否",
 test("SQLite の API は直接接続と設定済みの Serve オリジンを許可する", async (t) => {
   const host = "mac.example.ts.net";
   const origin = "https://" + host;
-  const server = spawn(process.execPath, ["server.js"], {
+  const server = spawn(process.execPath, ["dist/server.js"], {
     env: { PORT: "0", TEST_DB: ":memory:", TAILSCALE_SERVE_ORIGIN: origin },
   });
   t.after(() => server.kill());

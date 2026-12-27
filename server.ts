@@ -1,9 +1,18 @@
 import { searchCovers } from "./covers.js";
-import { createServer } from "node:http";
+import { createServer, type Server } from "node:http";
 import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { local, cloud } from "./storage.js";
 import { source, lesson, valid } from "./learning/model.js";
+import type { Entry, LessonContent, Question } from "./learning/types.js";
+
+const isEntry = (input: unknown): input is Entry => Boolean(valid(input));
+const isQuestion = (input: unknown): input is Question => source(input);
+const isLessonContent: (
+  input: unknown,
+) => input is Omit<LessonContent, "sample"> = (
+  input,
+): input is Omit<LessonContent, "sample"> => Boolean(lesson(input));
 const {
   SUPABASE_URL: url,
   SUPABASE_PUBLISHABLE_KEY: key,
@@ -12,7 +21,9 @@ const {
   TAILSCALE_SERVE_ORIGIN,
   PORT = 4173,
 } = process.env;
-const serveUrl = TAILSCALE_SERVE_ORIGIN && URL.parse(TAILSCALE_SERVE_ORIGIN);
+const serveUrl = TAILSCALE_SERVE_ORIGIN
+  ? URL.parse(TAILSCALE_SERVE_ORIGIN)
+  : null;
 if (
   TAILSCALE_SERVE_ORIGIN &&
   (serveUrl?.protocol !== "https:" ||
@@ -30,8 +41,8 @@ const store =
   url || key
     ? cloud(url, key)
     : local(process.env.TEST_DB || "data/learning.sqlite");
-const sessions = new Map();
-const files = {
+const sessions = new Map<string, { user: string; expires: number }>();
+const files: Record<string, string> = {
   "/": "learning/index.html",
   "/examples.js": "dist/learning/examples.js",
   "/app.js": "dist/learning/app.js",
@@ -48,7 +59,10 @@ const files = {
   "/icon.svg": "learning/icon.svg",
   "/sw.js": "learning/sw.js",
 };
-async function generate({ question, note }) {
+async function generate({
+  question,
+  note,
+}: Pick<Question, "question" | "note">): Promise<LessonContent> {
   const r = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: {
@@ -71,8 +85,10 @@ async function generate({ question, note }) {
     }),
   });
   if (!r.ok) throw Error();
-  const x = JSON.parse((await r.json()).choices[0].message.content);
-  if (!lesson(x)) throw Error();
+  const result: { choices: { message: { content: string } }[] } =
+    await r.json();
+  const x: unknown = JSON.parse(result.choices[0].message.content);
+  if (!isLessonContent(x)) throw Error();
   return {
     theme: x.theme,
     body: x.body,
@@ -88,15 +104,15 @@ createServer(async (req, res) => {
     "Content-Security-Policy",
     "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; object-src 'none'",
   );
-  const send = (status, obj) => {
+  const send = (status: number, obj: object) => {
     res.writeHead(status, { "Content-Type": "application/json" });
     res.end(JSON.stringify(obj));
   };
-  const route = req.url;
+  const route = req.url ?? "";
   const { host, origin } = req.headers;
   const port = req.socket.localPort;
   const direct = host === `127.0.0.1:${port}` || host === `localhost:${port}`;
-  const viaServe = !!serveUrl && host === serveUrl.host;
+  const viaServe = serveUrl !== null && host === serveUrl.host;
   if (!url && !direct && !viaServe) return send(403, {});
   try {
     if (Object.hasOwn(files, route)) {
@@ -109,17 +125,19 @@ createServer(async (req, res) => {
           js: "text/javascript",
           webmanifest: "application/manifest+json",
           svg: "image/svg+xml",
-        }[f.split(".").pop()] + "; charset=utf-8",
+        }[f.split(".").pop() as "html" | "css" | "js" | "webmanifest" | "svg"] +
+          "; charset=utf-8",
       );
       return res.end(await readFile(f));
     }
     const sid = req.headers.cookie?.match(/(?:^|; )life=([a-f0-9-]+)/)?.[1];
-    const session = sessions.get(sid);
-    const user = url
-      ? session?.expires > Date.now()
-        ? session.user
-        : null
-      : store.owner;
+    const session = sid ? sessions.get(sid) : undefined;
+    const user =
+      store.kind === "local"
+        ? store.owner
+        : session && session.expires > Date.now()
+          ? session.user
+          : null;
     if (route === "/config" && req.method === "GET")
       return send(200, { ai, cloud: !!url, signed: !!user });
     const originAllowed = url
@@ -141,9 +159,10 @@ createServer(async (req, res) => {
       raw += chunk;
       if (raw.length > 82000) return send(413, {});
     }
-    const input = JSON.parse(raw);
-    if (url && route === "/login") {
+    const input: Record<string, unknown> = JSON.parse(raw);
+    if (store.kind === "cloud" && route === "/login") {
       if (
+        typeof input.email !== "string" ||
         !/^\S+@\S+\.\S+$/.test(input.email) ||
         typeof input.password !== "string" ||
         input.password.length < 8
@@ -155,7 +174,11 @@ createServer(async (req, res) => {
         input.email !== process.env.LEARNING_EMAIL
       )
         return send(401, {});
-      const auth = await store.login(input);
+      const auth = await store.login({
+        email: input.email,
+        password: input.password,
+        register: input.register,
+      });
       if (!auth) return send(401, {});
       const id = crypto.randomUUID();
       sessions.set(id, {
@@ -172,7 +195,7 @@ createServer(async (req, res) => {
       return send(200, {});
     }
     if (url && route === "/logout") {
-      sessions.delete(sid);
+      if (sid) sessions.delete(sid);
       return send(200, {});
     }
     if (!user) return send(401, {});
@@ -185,10 +208,10 @@ createServer(async (req, res) => {
         return send(400, {});
       return send(200, await searchCovers(input.query.trim()));
     }
-    if (route === "/generate" && ai && source(input))
+    if (route === "/generate" && ai && isQuestion(input))
       return send(200, await generate(input));
     if (route === "/list") return send(200, await store.list(user));
-    if (route === "/save" && valid(input)) {
+    if (route === "/save" && isEntry(input)) {
       const rows = await store.list(user);
       if (
         input.kind === "study" &&
@@ -231,6 +254,8 @@ createServer(async (req, res) => {
   } catch {
     send(502, {});
   }
-}).listen(+PORT, "127.0.0.1", function () {
-  console.log("Lifeolio http://127.0.0.1:" + this.address().port);
+}).listen(+PORT, "127.0.0.1", function (this: Server) {
+  const address = this.address();
+  if (address && typeof address !== "string")
+    console.log("Lifeolio http://127.0.0.1:" + address.port);
 });

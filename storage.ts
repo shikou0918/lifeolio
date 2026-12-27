@@ -1,6 +1,27 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
-export function local(file) {
+import type { Entry } from "./learning/types.js";
+
+interface Store {
+  list(user: string): Promise<Entry[]>;
+  add(user: string, entry: Entry): Promise<void>;
+}
+
+interface LocalStore extends Store {
+  kind: "local";
+  owner: string;
+}
+
+interface CloudStore extends Store {
+  kind: "cloud";
+  login(input: {
+    email: string;
+    password: string;
+    register?: unknown;
+  }): Promise<string | null>;
+}
+
+export function local(file: string): LocalStore {
   mkdirSync("data", { recursive: true });
   const db = new DatabaseSync(file);
   db.exec(
@@ -9,12 +30,13 @@ export function local(file) {
   // 旧版で保存済みの所有者が1人なら、その記録を引き継ぐ。複数人の記録は混ぜない。
   const owners = db.prepare("SELECT DISTINCT owner FROM events LIMIT 2").all();
   return {
-    owner: owners.length === 1 ? owners[0].owner : "local",
+    kind: "local",
+    owner: owners.length === 1 ? String(owners[0].owner) : "local",
     async list(user) {
       return db
         .prepare("SELECT payload FROM events WHERE owner=?")
         .all(user)
-        .map((r) => JSON.parse(r.payload));
+        .map((r) => JSON.parse(String(r.payload)));
     },
     async add(user, e) {
       db.prepare("INSERT OR IGNORE INTO events VALUES(?,?,?)").run(
@@ -25,7 +47,10 @@ export function local(file) {
     },
   };
 }
-export function cloud(url, key) {
+export function cloud(
+  url: string | undefined,
+  key: string | undefined,
+): CloudStore {
   const base = new URL(url ?? "");
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname);
   if (
@@ -38,12 +63,13 @@ export function cloud(url, key) {
     !(base.protocol === "https:" || (loopback && base.protocol === "http:"))
   )
     throw Error("Supabase 設定を確認してください");
+  const apiKey = key;
   const endpoint = "/rest/v1/learning_events";
-  async function call(path, token, body) {
+  async function call(path: string, token: string | null, body?: object) {
     const response = await fetch(base.origin + path, {
       method: body ? "POST" : "GET",
       headers: {
-        apikey: key,
+        apikey: apiKey,
         ...(token ? { Authorization: "Bearer " + token } : {}),
         "Content-Type": "application/json",
         Prefer: "resolution=ignore-duplicates",
@@ -60,6 +86,7 @@ export function cloud(url, key) {
     return response;
   }
   return {
+    kind: "cloud",
     async login({ email, password, register }) {
       if (register) return null;
       const r = await call("/auth/v1/token?grant_type=password", null, {
@@ -69,16 +96,14 @@ export function cloud(url, key) {
       return r ? (await r.json()).access_token : null;
     },
     async list(token) {
-      const rows = [];
+      const rows: Entry[] = [];
       for (;;) {
-        const batch = await (
-          await call(
-            endpoint +
-              "?select=payload&order=id&limit=100&offset=" +
-              rows.length,
-            token,
-          )
-        ).json();
+        const response = await call(
+          endpoint + "?select=payload&order=id&limit=100&offset=" + rows.length,
+          token,
+        );
+        if (!response) throw Error("Supabase");
+        const batch: { payload: Entry }[] = await response.json();
         if (!batch.length) return rows;
         rows.push(...batch.map((x) => x.payload));
       }
