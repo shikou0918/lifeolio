@@ -4,28 +4,45 @@
 
 当面は本人専用として Mac で Lifeolio をホスティングする。Mac 上の Node.js が PWA の画面と API を提供し、本棚・章の要点・学習記録を既存の SQLite に保存する。Mac 停止中の利用はこの運用の対象外とする。元の機能要件は[要件定義書](requirements.md)を参照。
 
-![Mac ホスティングとクラウド構成例](assets/lifeolio-hosting.png)
+### 構成図（Mac のブラウザは2通りのアクセス方法）
 
-### 構成図（Mermaid）
+Mac のブラウザは **① localhost の URL で直接接続**、または **② Tailscale の HTTPS URL で同じ Mac 内の Serve を経由** のどちらでも利用できる。iPhone からは ③ Tailscale の HTTPS URL を使う。
 
 ```mermaid
-flowchart LR
-    subgraph Local["採用方針 · Mac で運用"]
-        Phone["iPhone"] -->|"HTTPS · Tailscale VPN"| Serve["Mac 上の Tailscale Serve"]
-        Serve -->|"Mac 内の接続"| App["Mac 上の Lifeolio"]
-        Browser["Mac のブラウザ"] -->|"localhost:4173"| App
-        App <-->|読み書き| SQLite["SQLite"]
+flowchart TD
+    subgraph Phone["iPhone（外出先など）"]
+        Safari["Safari / PWA"]
+        PhoneTS["Tailscale VPN"]
+        Safari -->|"③ HTTPS URL"| PhoneTS
     end
-    subgraph Future["比較用 · クラウドへのデプロイは現時点で予定なし"]
-        Client["iPhone / Mac"] -->|HTTPS| Render["Render 上の Lifeolio"]
-        GitHub["GitHub"] -.->|デプロイ| Render
-        Render <-->|認証・読み書き| Supabase["Supabase"]
+    Network["端末間の VPN 通信<br/>WireGuard で暗号化"]
+    subgraph Mac["自宅の Mac（ホスティング先）"]
+        direction TB
+        Browser["Mac の Chrome / Safari"]
+        MacTS["Mac 上の Tailscale"]
+        Serve["Tailscale Serve<br/>HTTPS 443 / TLS 終端"]
+        App["Lifeolio / Node.js<br/>127.0.0.1:4173"]
+        DB[("SQLite（共通データ）")]
+        Browser -->|"① 直接 HTTP / localhost:4173"| App
+        Browser -->|"② 同じ Mac の HTTPS URL"| Serve
+        MacTS -->|"③ VPN からの HTTPS"| Serve
+        Serve -->|"②・③ Mac 内 HTTP / 4173"| App
+        App <-->|読み書き| DB
     end
+    PhoneTS --> Network --> MacTS
 ```
+
+| アクセス方法 | 実際の通信経路 | Tailscale は必要か |
+| --- | --- | --- |
+| ① Mac から直接 | Mac のブラウザ → `http://127.0.0.1:4173` → Node.js | 不要 |
+| ② Mac から HTTPS | Mac のブラウザ → 同じ Mac の Tailscale Serve（443）→ Node.js（4173） | 必要。Mac の外へ往復する経路ではない |
+| ③ iPhone から HTTPS | iPhone → Tailscale VPN → Mac の Tailscale Serve（443）→ Node.js（4173） | 必要。両方の端末が接続 |
+
+①〜③で同じ Node.js と SQLite を使うため、データは共通。いずれも Mac が稼働していることが前提。
 
 | 項目 | 方針・状態 |
 | --- | --- |
-| Mac 上の利用 | ブラウザから `http://127.0.0.1:4173` を開く。既存の SQLite に登録した本を表示できる。 |
+| Mac 上の利用 | ① `http://127.0.0.1:4173` から直接、または ② 自分の Tailscale HTTPS URL から同じ Mac 内の Serve 経由で利用できる。 |
 | iPhone からの利用 | Tailscale Serve 経由で同じ Mac に接続する。2026-12-27 に iPhone 実機で表示成功。 |
 | データ共有 | 両端末が同じ API を通じて Mac 上の同じデータベースを読み書きする。 |
 | 稼働条件 | Mac、Lifeolio サーバー、iPhone 用の接続経路が稼働している間に利用できる。 |
@@ -57,7 +74,9 @@ flowchart LR
         VPNm -->|"復号した IP 通信"| Serve
         Serve -->|"Mac 内 HTTP"| Node
         Node <-->|"読み書き"| DB
-        Chrome["Chrome / Safari"] -->|"Mac 内 HTTP"| Node
+        Chrome["Chrome / Safari"]
+        Chrome -->|"① Mac 内 HTTP / localhost:4173"| Node
+        Chrome -->|"② 自分の Tailscale HTTPS URL / 443"| Serve
     end
     VPNi <-->|"暗号化 WireGuard パケット"| Route
     Route <-->|"暗号化 WireGuard パケット"| VPNm
@@ -69,7 +88,7 @@ flowchart LR
 - **名前解決（DNS）**：iPhone の Safari が Serve の名前を指定。MagicDNS により Mac の Tailscale IP を名前で参照できる。
 - **VPN（ネットワーク層）**：iOS の通信は Tailscale のプライベート経路を通る。WireGuard で暗号化される。通信の条件により直結または中継になり、中継時も暗号化される。直結か中継かはその時の通信状況次第。
 - **HTTPS（アプリケーション通信）**：Safari は TCP 443 の Tailscale Serve に HTTPS 接続する。Serve が証明書を提示し TLS を終端する。Mac 内だけの HTTP で Node.js の `127.0.0.1:4173` に転送する。
-- **データ読み書き**：Node.js が同じ SQLite に対し、画面の取得、`POST /list`、`POST /save` 等を処理。レスポンスは逆経路で Safari へ返る。Mac からは localhost で同じサーバー・SQLite を利用するため、別の DB を同期する必要はない。
+- **データ読み書き**：Node.js が同じ SQLite に対し、画面の取得、`POST /list`、`POST /save` 等を処理。レスポンスは逆経路で Safari へ返る。Mac からは localhost で直接、または同じ Mac 上の Serve 経由で同じサーバー・SQLite を利用するため、別の DB を同期する必要はない。
 
 関連する公式資料：[MagicDNS](https://tailscale.com/docs/features/magicdns)、[接続方式](https://tailscale.com/docs/reference/connection-types)、[Control plane / Data plane](https://tailscale.com/docs/concepts/control-data-planes)、[Serve](https://tailscale.com/docs/features/tailscale-serve)。個別の Tailscale IP や DNS 名は公開リポジトリに記載しない。
 
@@ -86,7 +105,7 @@ flowchart LR
 | 接続経路 | Lifeolio で確認する内容 |
 | --- | --- |
 | Mac から直接 | `Host` は `127.0.0.1:4173` または `localhost:4173`。API に `Origin` が付く場合は、同じホストとポートの HTTP URL と完全一致すること。 |
-| iPhone から Serve 経由 | 設定された Serve の HTTPS URL 一つを許可する。 `Host` がその URL のホスト名と一致し、API の POST では `Origin` も設定済み HTTPS URL と完全一致すること。 |
+| Mac または iPhone から Serve 経由 | 設定された Serve の HTTPS URL 一つを許可する。 `Host` がその URL のホスト名と一致し、API の POST では `Origin` も設定済み HTTPS URL と完全一致すること。 |
 | 検証に失敗 | 許可外の `Host`、不一致の `Origin`、Serve 経由の API POST で `Origin` がない場合は、データを操作する前に `403 Forbidden` を返す。 |
 
 Serve の公開実装では、TCP 上の HTTP バックエンドに元の `Host` を渡し、`Origin` は書き換えない。この挙動に合わせ、SQLite 版では `TAILSCALE_SERVE_ORIGIN` に設定した HTTPS オリジンを照合する。判定には `Host` と `Origin` を使う。端末のアクセス許可は Tailscale のアクセスルールで管理する。Mac 上の Serve からの HTTPS 応答・API の読み取りと iPhone 実機での画面表示を確認済み。iPhone からの記録保存と Mac での再表示は別途確認する。[Tailscale のリバースプロキシ実装](https://github.com/tailscale/tailscale/blob/main/ipn/ipnlocal/serve.go#L1048)
