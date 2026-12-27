@@ -6,6 +6,14 @@
 
 ### 構成図（Mac のブラウザは2通りのアクセス方法）
 
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/lifeolio-architecture-dark.png">
+  <img src="assets/lifeolio-architecture.png" alt="Mac と iPhone の3つの通信経路。Macの直接HTTP、同じMacのServeを通るHTTPS、iPhoneからVPN経由のHTTPSが同じNode.jsとSQLiteに到達する。">
+</picture>
+
+[自己完結型 HTML 図](assets/lifeolio-architecture.html)（stack-diagram で作成。ロゴ: svgl、Gilbarbara、同梱の汎用アイコン。各ブランドはそれぞれの権利者に帰属。）
+
 Mac のブラウザは **① localhost の URL で直接接続**、または **② Tailscale の HTTPS URL で同じ Mac 内の Serve を経由** のどちらでも利用できる。iPhone からは ③ Tailscale の HTTPS URL を使う。
 
 ```mermaid
