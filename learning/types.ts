@@ -15,9 +15,38 @@ type StudyInput = {
   result: boolean | null;
 };
 type RestInput = { kind: "rest" };
+export type ReadingTarget = {
+  title: string; deadline: string; reason: string; outcome: string;
+  scope: "通読" | "重点章"; track: "technical" | "parallel";
+  url?: string;
+};
+export type CoachAdviceInput = {
+  kind: "coach-advice"; targetDate: string; bookId: string | null;
+  minutes: number; sessions: number; progressTarget?: number;
+  feedback: string; task: string; basis: string; basedOn: string[];
+};
+export type ReadingPlanInput = { kind: "reading-plan"; goal: string; targets: ReadingTarget[] };
+type SessionInput = { kind: "session"; bookId: string | null; seconds: number; studyDay: number; method?: "timer" | "manual" };
+export type ActiveTimer = {
+  id: string; bookId: string | null; bookTitle: string; elapsedMs: number;
+  startedAt: number | null; revision: number;
+};
+export type TimerSnapshot = { active: ActiveTimer | null; now: number; finished?: boolean };
 
 export type FlowDiagram = {
   type: "flow";
+  overview?: string[];
+  exchanges?: {
+    client: string;
+    clientStack?: { resolver: string; kernel: string; webSocket: string };
+    hub: string;
+    branch: string;
+    service: string;
+    query: string;
+    result: string;
+    request: string;
+    levels: { node: string; query: string; result: string }[];
+  };
   groups: { title: string; nodes: { id: string; label: string; detail?: string }[] }[];
   frames: { title: string; detail: string; active: string[] }[];
 };
@@ -41,11 +70,12 @@ export type LessonInput = Question &
   LessonContent & { kind: "lesson"; chapter?: string; revisionOf?: string };
 export type Lesson = LessonInput & Stored;
 export type EntryInput =
-  BookInput | ChapterInput | CoverInput | StudyInput | RestInput | LessonInput;
+  BookInput | ChapterInput | CoverInput | StudyInput | RestInput | LessonInput | SessionInput | ReadingPlanInput | CoachAdviceInput;
 export type Entry = EntryInput & Stored;
 
 export type Chapter = {
   id?: string;
+  time?: number;
   title: string;
   points: string[];
   items?: Lesson[];

@@ -58,6 +58,7 @@ lifeolio/
 ├── package.json             # 実行コマンドと依存関係
 ├── package-lock.json        # 依存パッケージのバージョンを固定
 ├── tsconfig.json            # TypeScript のビルド設定
+├── scripts/dev.mjs          # 開発サーバーの起動・変更監視
 ├── server.ts                # HTTP サーバー、認証、教材生成 API
 ├── covers.ts                # 書名・ISBN から表紙を検索
 ├── storage.ts               # SQLite と Supabase への読み書き
@@ -67,6 +68,9 @@ lifeolio/
 │   ├── api.ts               # API 通信と保存の再送
 │   ├── bookshelf.ts         # 本棚、目次、書籍と章の編集
 │   ├── covers.ts            # 表紙検索、候補選択、画像の縮小
+│   ├── coach.ts             # 最新の学習提案と実績に基づく根拠
+│   ├── roadmap.ts           # 読書計画と読了目安、実際の本棚進捗
+│   ├── timer.ts             # 本別・自由学習の共有タイマー
 │   ├── study.ts             # 質問、教材、復習、振り返り
 │   ├── library.ts           # 保存データから本棚と読書進捗を組み立てる
 │   ├── dom.ts               # DOM 操作と HTML のエスケープ
@@ -84,6 +88,14 @@ lifeolio/
 ```
 
 学習画面は `mock/style.css` も共通スタイルとして読み込みます。`npm start` と `npm test` は実行前に型を検査し、`dist/` にサーバー実行用とブラウザ配信用の JavaScript を生成します。型検査とビルドだけを行うには `npm run build` を実行します。生成物とローカル試用時の `data/learning.sqlite` は Git の管理対象外です。
+
+## 開発中の自動反映
+
+`npm ci` の後に `npm run dev` を実行し、[開発版 Lifeolio](http://127.0.0.1:4174/) を開きます。終了は Ctrl+C です。4174番ポートが使用中の場合は新しい開発サーバーの起動に失敗します。
+
+開発版はループバック限定で、起動ごとに一時ディレクトリにビルドとSQLiteを作ります。開発中の再起動では同じ開発DBを使い、コマンド終了時に削除します。接続設定は読み込まず、通常版の4173番ポート、`dist/`、`data/learning.sqlite` から分離しています。
+
+CSSだけの変更はスタイルシートを交換し、入力中のフォームや表示位置を保ちます。TypeScript、JavaScript、HTMLなどを変えると、自動ビルド成功後に開発サーバーを再起動し、ブラウザを再読み込みします。これはページ全体を読み直すライブリロードで、JavaScriptの状態を保つHMRとは異なります。ビルドに失敗した場合はエラーをターミナルに出し、最後に成功した画面を配信したまま修正を待ちます。
 
 ## テスト
 

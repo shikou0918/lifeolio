@@ -51,6 +51,9 @@ const files: Record<string, string> = {
   "/covers.js": "dist/learning/covers.js",
   "/dom.js": "dist/learning/dom.js",
   "/library.js": "dist/learning/library.js",
+  "/coach.js": "dist/learning/coach.js",
+  "/roadmap.js": "dist/learning/roadmap.js",
+  "/timer.js": "dist/learning/timer.js",
   "/study.js": "dist/learning/study.js",
   "/model.js": "dist/learning/model.js",
   "/style.css": "learning/style.css",
@@ -108,7 +111,11 @@ createServer(async (req, res) => {
     res.writeHead(status, { "Content-Type": "application/json" });
     res.end(JSON.stringify(obj));
   };
-  const route = req.url ?? "";
+  const requestPath = req.url ?? "";
+  const devStyle = process.env.LIFEOLIO_DEV === "1"
+    ? /^\/(style|base)\.css\?dev=\d+$/.exec(requestPath)
+    : null;
+  const route = devStyle ? `/${devStyle[1]}.css` : requestPath;
   const { host, origin } = req.headers;
   const port = req.socket.localPort;
   const direct = host === `127.0.0.1:${port}` || host === `localhost:${port}`;
@@ -210,9 +217,20 @@ createServer(async (req, res) => {
     }
     if (route === "/generate" && ai && isQuestion(input))
       return send(200, await generate(input));
+    if (route === "/timer" && store.kind === "local") {
+      if (!["status", "start", "pause", "resume", "finish", "discard"].includes(String(input.action))) return send(400, {});
+      const result = store.timer(user, input);
+      return result ? send(200, result) : send(409, {});
+    }
     if (route === "/list") return send(200, await store.list(user));
     if (route === "/save" && isEntry(input)) {
       const rows = await store.list(user);
+      if (input.kind === "coach-advice" &&
+          ((input.bookId !== null && !rows.some(x => x.kind === "book" && x.id === input.bookId)) ||
+            input.basedOn.some(id => !rows.some(x => x.kind === "session" && x.id === id)))) return send(403, {});
+      if (input.kind === "session" &&
+          (store.kind !== "local" || input.method === "timer" || (input.bookId !== null &&
+            !rows.some(x => x.kind === "book" && x.id === input.bookId)))) return send(403, {});
       if (
         input.kind === "study" &&
         !rows.some((x) => x.kind === "lesson" && x.id === input.parent)

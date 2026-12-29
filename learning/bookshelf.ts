@@ -27,6 +27,7 @@ export function createBookshelf({
   ask,
   route,
 }: BookshelfContext) {
+  let chapterScrollHash: string | null = null;
   function shelf() {
     const books = library(rows());
     const list: Book[] = books.length ? books : examples;
@@ -34,6 +35,7 @@ export function createBookshelf({
       (x) => !x.book.trim() && !x.chapter,
     );
     screen(`<div class="shelf-head"><div><div class="tag">MY LIBRARY</div><h1>読んでいる本</h1></div><button class="primary" data-action="addBook">＋ 本を追加</button></div>
+ <p class="roadmap-shortcut"><a href="#roadmap">📚 今後読む本・読了目安 →</a></p>
  <div class="shelf-tools"><small>${books.length ? "全" : "サンプル "}${list.length}冊</small>
  <div role="group" aria-label="本の並べ方"><button data-layout="covers">表紙</button><button data-layout="spines">背表紙</button></div></div>
  <div class="shelves">${list
@@ -69,7 +71,7 @@ export function createBookshelf({
         localStorage.setItem("book-layout", value);
       };
   }
-  function openBook(id: string, index?: string) {
+  function openBook(id: string, index?: string, focusPoints = false) {
     const book: Book | undefined =
       library(rows()).find((b) => b.id === id) ||
       examples.find((b) => b.id === id);
@@ -90,6 +92,7 @@ export function createBookshelf({
     const demo = examples.some((example) => example === book);
     const base = "#book/" + esc(book.id);
     screen(`<a class="back" href="#shelf">← 本棚</a><h1>${esc(book.title)}</h1>
+ ${!demo && !book.derived ? `<section class="book-timer" data-book-timer="${esc(book.id)}" hidden></section>` : ""}
  ${
    progressNotes.length
      ? `<details ${requestedProgress ? "open" : ""}><summary>読書進捗${rate === undefined ? "" : ` ${rate}%`}</summary>
@@ -115,12 +118,34 @@ export function createBookshelf({
    chosen && heading
      ? `<div class="tag">${demo ? "サンプル ・ " : ""}${esc(heading.label)}</div><h2>${esc(heading.title)}</h2>
  ${chosen.summary ? `<p>${esc(chosen.summary)}</p>` : ""}
- <h3>この章のポイント</h3><ol class="keypoints">${chosen.points.map((p) => "<li>" + esc(p) + "</li>").join("")}</ol>
+ <h3 id="chapter-points" tabindex="-1">この章のポイント</h3><ol class="keypoints">${chosen.points.map((p) => "<li>" + esc(p) + "</li>").join("")}</ol>
  ${chosen.hint ? `<p class="hint">${esc(chosen.hint)}</p>` : ""}
  ${chosen.items?.length ? "<h3>関連教材</h3>" + cards(chosen.items) : ""}
  ${!demo && !chosen.derived ? '<div class="row"><button id="editChapter">要点を編集</button><button class="primary" id="chapterAsk">この章で質問する</button></div>' : ""}`
      : "<h2>最初の章を追加しましょう</h2><p>章のタイトルと覚えておきたいことを入力できます。</p>"
  }</article></div>`);
+    // Only a deliberate chapter selection scrolls, not a reload or a direct link.
+    const shouldScroll = focusPoints || chapterScrollHash === location.hash;
+    chapterScrollHash = null;
+    for (const link of view.querySelectorAll<HTMLAnchorElement>(".reader aside a")) {
+      link.onclick = (event) => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        chapterScrollHash = link.hash;
+        go(link.hash.slice(1));
+      };
+    }
+    if (shouldScroll) {
+      const points = view.querySelector<HTMLElement>("#chapter-points");
+      requestAnimationFrame(() => {
+        if (!points?.isConnected) return;
+        points.focus({ preventScroll: true });
+        points.scrollIntoView({
+          block: "start",
+          behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+        });
+      });
+    }
     const coverEdit = view.querySelector<HTMLFormElement>("#coverEdit");
     if (coverEdit) {
       bindLookup(book.title);

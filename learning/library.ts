@@ -1,8 +1,8 @@
-import type { Book, Chapter, Entry } from "./types.js";
+import type { Book, Chapter, Entry, Lesson } from "./types.js";
 import { flow } from "./model.js";
 
 // A diagram revision is appended as a lesson event. Keep the original identity
-// and study history; only the latest valid diagram supersedes the old one.
+// and study history while applying the latest valid diagram and its references.
 export function savedLessons(rows: Entry[]) {
   const lessons = rows.filter((row) => row.kind === "lesson");
   const revisions = lessons
@@ -14,7 +14,9 @@ export function savedLessons(rows: Entry[]) {
       const revision = revisions.find(
         (r) => r.revisionOf === row.id && r.chapter === row.chapter,
       );
-      return revision ? { ...row, diagram: revision.diagram } : row;
+      return revision
+        ? { ...row, diagram: revision.diagram, ...(revision.note === undefined ? {} : { note: revision.note }) }
+        : row;
     })
     .sort((a, b) => b.time - a.time);
 }
@@ -73,26 +75,130 @@ export function library(rows: Entry[]): Book[] {
 }
 export const progressDate = (chapter: Chapter) =>
   /^読書進捗（(\d{4}-\d{2}-\d{2})）$/.exec(chapter.title)?.[1];
-export function readingProgress(chapters: Chapter[]) {
-  let latestDate = "";
-  let progress;
+export function dailyReadingProgress(chapters: Chapter[]) {
+  const latest = new Map<string, { date: string; rate: number; time: number }>();
   for (const chapter of chapters) {
+    if (chapter.derived) continue;
     const date = progressDate(chapter);
-    if (!date || date < latestDate) continue;
+    if (!date) continue;
+    const timestamp = Date.parse(date);
+    if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== date)
+      continue;
     const rate = chapter.points
       .map((point) =>
         /^進捗率[：:]\s*(\d{1,3}(?:\.\d+)?)\s*[%％]$/.exec(point.trim()),
       )
       .find(Boolean);
     if (!rate || Number(rate[1]) > 100) continue;
-    latestDate = date;
-    progress = Number(rate[1]);
+    const time = chapter.time ?? 0;
+    if (time >= (latest.get(date)?.time ?? -Infinity))
+      latest.set(date, { date, rate: Number(rate[1]), time });
   }
-  return progress;
+  return [...latest.values()].sort((a, b) => b.date.localeCompare(a.date));
+}
+export function readingProgress(chapters: Chapter[]) {
+  return dailyReadingProgress(chapters)[0]?.rate;
 }
 export function chapterHeading(chapter: Chapter, index: number) {
   const numbered = /^(第[0-9０-９]+章)\s+(.+)$/.exec(chapter.title);
   return numbered
     ? { label: numbered[1], title: numbered[2] }
     : { label: `第${index + 1}章`, title: chapter.title };
+}
+
+type SearchItem = {
+  kind: "本" | "章" | "教材";
+  bookId?: string;
+  book?: string;
+  chapter?: string;
+  title: string;
+  href: string;
+  content: string[];
+};
+
+function normalizeSearch(text: string) {
+  return text.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+export function searchIndex(rows: Entry[], fallback: Book[] = []) {
+  const stored = library(rows);
+  const books = stored.length ? stored : fallback;
+  const items: SearchItem[] = [];
+  const currentLessons = new Set<string>();
+
+  function addLessons(lessons: Lesson[], book?: Book, chapter?: Chapter) {
+    for (const lesson of lessons) {
+      const chapterTitle = chapter?.derived ? lesson.unit : chapter?.title ?? lesson.unit;
+      const scope = chapter && !chapter.derived ? chapter.id : normalizeSearch(lesson.unit || "");
+      const key = JSON.stringify([book?.id, scope, normalizeSearch(lesson.theme)]);
+      if (currentLessons.has(key)) continue;
+      currentLessons.add(key);
+      const diagram = lesson.diagram;
+      const diagramText = diagram?.type === "flow"
+        ? [
+            ...(diagram.overview ?? []),
+            ...diagram.groups.flatMap((group) => [
+              group.title, ...group.nodes.flatMap((node) => [node.label, node.detail ?? ""]),
+            ]),
+            ...diagram.frames.flatMap((frame) => [frame.title, frame.detail]),
+          ]
+        : diagram?.type === "steps" ? diagram.nodes : [];
+      items.push({
+        kind: "教材", title: lesson.theme, bookId: book?.id, book: book?.title,
+        chapter: chapterTitle, href: "#lesson/" + encodeURIComponent(lesson.id),
+        content: [lesson.body, lesson.question, lesson.note, lesson.quiz, lesson.answer, ...diagramText].filter(Boolean),
+      });
+    }
+  }
+
+  for (const book of books) {
+    const href = "#book/" + encodeURIComponent(book.id);
+    items.push({ kind: "本", title: book.title, bookId: book.id, href, content: [] });
+    book.chapters.forEach((chapter, index) => {
+      if (progressDate(chapter)) return;
+      if (!chapter.derived) {
+        items.push({
+          kind: "章", title: chapter.title, bookId: book.id, book: book.title,
+          href: href + "/" + encodeURIComponent(chapter.id ?? String(index)) + "/points",
+          content: chapter.points,
+        });
+      }
+      addLessons(chapter.items ?? [], book, chapter);
+    });
+  }
+  addLessons(savedLessons(rows).filter((lesson) => !lesson.chapter && !lesson.book.trim()));
+  return { books, items };
+}
+
+function searchSnippet(text: string, term: string) {
+  const compact = text.replace(/\s+/g, " ").trim();
+  const match = normalizeSearch(compact).indexOf(term);
+  // Find the original character near the normalized match, preserving its spelling.
+  let low = 0;
+  let high = compact.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (normalizeSearch(compact.slice(0, middle)).length < match) low = middle + 1;
+    else high = middle;
+  }
+  const start = Math.max(0, low - 28);
+  const end = Math.min(compact.length, Math.max(start + 110, low + term.length + 20));
+  return (start ? "…" : "") + compact.slice(start, end) + (end < compact.length ? "…" : "");
+}
+
+export function searchLibrary(index: ReturnType<typeof searchIndex>, query: string, bookId = "") {
+  const terms = normalizeSearch(query).split(" ").filter(Boolean);
+  if (!terms.length) return [];
+  return index.items.flatMap((item) => {
+    if (bookId && item.bookId !== bookId) return [];
+    const fields = [item.title, item.book ?? "", item.chapter ?? "", ...item.content];
+    const normalized = fields.map(normalizeSearch);
+    if (!terms.every((term) => normalized.some((field) => field.includes(term)))) return [];
+    const snippets = item.content.map((content, index) => ({
+      content,
+      matches: terms.filter((term) => normalized[index + 3].includes(term)),
+    })).sort((a, b) => b.matches.length - a.matches.length);
+    const best = snippets[0];
+    return [{ ...item, snippet: best ? searchSnippet(best.content, best.matches[0] ?? "") : "" }];
+  });
 }

@@ -1,7 +1,8 @@
-import type { Config, Entry, EntryInput, LessonContent } from "./types.js";
+import type { Config, Entry, EntryInput, LessonContent, TimerSnapshot } from "./types.js";
 
 interface Responses {
   config: Config;
+  timer: TimerSnapshot;
   list: Entry[];
   save: Entry[];
   login: object;
@@ -28,7 +29,7 @@ export async function api<Route extends keyof Responses>(
   });
   if (!r.ok)
     throw Error(
-      r.status === 401
+      r.status === 409 ? "別の端末でタイマーの状態が変わりました。最新の状態を確認してください。" : r.status === 401
         ? "ログインを確認してください。期限切れの場合は再読み込みしてください。"
         : "通信または処理に失敗しました。接続と入力を確認して再試行してください。",
     );
@@ -50,5 +51,7 @@ export async function saveEntry<T extends EntryInput>(
     pendingSaves.set(control, pending);
   }
   const entry = { ...data, id: pending.id, time: pending.time };
-  return { entry, rows: await api("save", entry) };
+  const rows = await api("save", entry);
+  pendingSaves.delete(control);
+  return { entry, rows };
 }
