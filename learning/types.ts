@@ -112,7 +112,7 @@ export type MoneyCashflowInput = {
   kind: "money-cashflow";
   bank: { label: string; yen: number }[];
   card: { label: string; yen: number }[];
-  income: { from: string; yen: number };
+  income: { from: string; yen: number; commuteYen?: number };
   overrides: { month: string; yen: number }[];
 };
 export type EntryInput =

@@ -78,7 +78,7 @@ test("カード月次APIと390px画面で予算・訂正・未取得を表示", 
   assert.equal((await send("/save", { ...cashflow, overrides: [cashflow.overrides[0], cashflow.overrides[0]] })).status, 400);
   const browser = await chromium.launch({ channel: "chrome" });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
   await page.goto(url);
   await page.getByRole("link", { name: "お金", exact: true }).click();
   await page.getByText("25,000 円", { exact: true }).first().waitFor();
@@ -99,6 +99,30 @@ test("カード月次APIと390px画面で予算・訂正・未取得を表示", 
   assert.equal(await chart.locator(".money-missing-mark").count(), 9);
   assert.equal(await recent.getByText("未確定").count(), 1);
   assert.equal(await zero.getByText("0円", { exact: true }).count(), 1);
+  const tooltip = chart.getByRole("tooltip");
+  await segments.nth(1).hover();
+  await tooltip.getByText("20,000 円", { exact: true }).waitFor();
+  await segments.nth(2).hover();
+  await tooltip.getByText("合成カードB", { exact: true }).waitFor();
+  await tooltip.getByText(month.month + " ・ 未確定", { exact: true }).waitFor();
+  await tooltip.getByText("5,000 円", { exact: true }).waitFor();
+  assert.ok(await tooltip.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return box.left >= 0 && box.right <= document.documentElement.clientWidth &&
+      box.top >= 0 && box.bottom <= document.documentElement.clientHeight;
+  }));
+  await page.getByRole("heading", { name: "月ごとの引き落とし額" }).hover();
+  await tooltip.waitFor({ state: "hidden" });
+  await segments.nth(2).focus();
+  await tooltip.getByText("5,000 円", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await tooltip.waitFor({ state: "hidden" });
+  await page.keyboard.press("Enter");
+  await tooltip.waitFor();
+  await segments.nth(1).tap();
+  await tooltip.getByText("20,000 円", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "月ごとの引き落とし額" }).tap();
+  await tooltip.waitFor({ state: "hidden" });
   await previous.focus();
   await page.keyboard.press("Enter");
   await chart.locator("#money-chart-detail").getByText("12,500 円", { exact: true }).waitFor();
@@ -122,7 +146,7 @@ test("カード月次APIと390px画面で予算・訂正・未取得を表示", 
   const forecast = page.locator(".money-scenarios");
   const cash = forecast.getByRole("row", { name: /^現金貯蓄/ });
   assert.deepEqual(await cash.getByRole("cell").allTextContents(), ["25,000 円", "15,000 円"]);
-  const variable = forecast.getByRole("row", { name: /^クレカ変動費/ });
+  const variable = forecast.getByRole("row", { name: /^月のクレカ変動費/ });
   assert.deepEqual(await variable.getByRole("cell").allTextContents(), ["10,000 円", "20,000 円"]);
   await page.getByText("固定費・手取り見込みを編集", { exact: true }).click();
   await page.locator('#money-save-cashflow [name="bank-yen"]').first().fill("6000");
@@ -134,8 +158,12 @@ test("カード月次APIと390px画面で予算・訂正・未取得を表示", 
   await page.getByRole("button", { name: "予算を保存" }).click();
   await page.getByText("予算を保存しました。", { exact: true }).waitFor();
   assert.deepEqual(await cash.getByRole("cell").allTextContents(), ["23,000 円", "14,000 円"]);
+  await page.getByText("固定費・手取り見込みを編集", { exact: true }).click();
+  await page.getByLabel("通勤手当の仮額（円）").fill("3000");
+  await page.getByRole("button", { name: "固定費・手取り見込みを保存" }).click();
+  await cash.getByText("26,000 円", { exact: true }).waitFor();
   await page.reload();
-  await cash.getByText("23,000 円", { exact: true }).waitFor();
+  await cash.getByText("26,000 円", { exact: true }).waitFor();
   await page.getByRole("link", { name: "← 学習の本棚" }).click();
   await page.locator(".shelves").waitFor();
 });

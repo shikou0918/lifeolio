@@ -159,7 +159,8 @@ export function validMoney(e, today = jstDate()) {
         str(item.label, 50) && item.label.trim() === item.label && item.label.length > 0 && yen(item.yen)) &&
       new Set(items.map((item) => item.label.normalize("NFKC").toLowerCase())).size === items.length;
     return hasOnly(e, ["kind", "id", "time", "bank", "card", "income", "overrides"]) &&
-      costs(e.bank) && costs(e.card) && e.income && hasOnly(e.income, ["from", "yen"]) &&
+      costs(e.bank) && costs(e.card) && e.income && hasOnly(e.income, ["from", "yen", "commuteYen"]) &&
+      (e.income.commuteYen === undefined || yen(e.income.commuteYen)) &&
       month(e.income.from) && yen(e.income.yen) && Array.isArray(e.overrides) && e.overrides.length <= 12 &&
       e.overrides.every((item) => item && hasOnly(item, ["month", "yen"]) && month(item.month) && yen(item.yen)) &&
       new Set(e.overrides.map((item) => item.month)).size === e.overrides.length;

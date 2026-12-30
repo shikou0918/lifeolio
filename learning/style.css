@@ -976,3 +976,45 @@ main:has(.money-view) { width: min(1160px, 94%); }
   gap: 8px;
 }
 .money-plan-row label { min-width: 0; margin-block: 4px; }
+
+.money-stack {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+.money-segment {
+  pointer-events: all;
+  cursor: pointer;
+}
+.money-segment:hover,
+.money-segment:focus-visible {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.money-tooltip {
+  position: fixed;
+  z-index: 5;
+  width: max-content;
+  max-width: min(240px, calc(100vw - 16px));
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 3px 12px #30281e20;
+  font-size: 13px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+.money-tooltip > * { display: block; }
+.money-tooltip strong { white-space: nowrap; }
+.money-scenarios th small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+}
+.money-scenarios .money-actual th,
+.money-scenarios .money-actual td {
+  border-top: 2px solid var(--line);
+}

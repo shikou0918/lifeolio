@@ -7,11 +7,11 @@ const sources = {
   "money-forward": "マネーフォワード",
   manual: "手元の確認資料",
 };
-const total = (cards: CardDebit[]) => cards.reduce((sum, { yen }) => sum + yen, 0);
+const total = (items: { yen: number }[]) => items.reduce((sum, { yen }) => sum + yen, 0);
 const cardColors = [
-  "#936142", "#46768a", "#547753", "#8b5679", "#ad7626",
-  "#555984", "#a6534d", "#39766d", "#5c5148", "#6e6589",
-  "#8b713e", "#556978",
+  "#6bc4a0", "#81b9ed", "#f5aa67", "#bfa2e8", "#eea0bc",
+  "#78c5cf", "#e9cb63", "#a8c974", "#ed9186", "#a1a8e9",
+  "#c9a28a", "#75cbaa",
 ];
 const cardKey = (card: string) => card.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
 
@@ -60,15 +60,20 @@ function monthlyChart(
   const ticks = Array.from({ length: 5 }, (_, i) => scale * i / 4);
   const plotWidth = sequence.length * 50;
   const markers = limits.map(({ key, value }) =>
-    `<line class="money-marker money-marker-${key}" x1="0" x2="${plotWidth}" y1="${y(value)}" y2="${y(value)}"/>`).join("");
-  const monthlyBars = sequence.map(({ data, amount }, i) => {
+    `<line aria-hidden="true" class="money-marker money-marker-${key}" x1="0" x2="${plotWidth}" y1="${y(value)}" y2="${y(value)}"/>`).join("");
+  const monthlyBars = sequence.map(({ month, data, amount }, i) => {
     const center = i * 50 + 25;
-    if (amount === undefined) return `<line class="money-missing-mark" x1="${center - 5}" x2="${center + 5}" y1="${y(0) - 4}" y2="${y(0) - 4}"/>`;
-    if (amount === 0) return `<circle class="money-zero-mark" cx="${center}" cy="${y(0) - 4}" r="3"/>`;
+    if (amount === undefined) return `<line aria-hidden="true" class="money-missing-mark" x1="${center - 5}" x2="${center + 5}" y1="${y(0) - 4}" y2="${y(0) - 4}"/>`;
+    if (amount === 0) return `<circle aria-hidden="true" class="money-zero-mark" cx="${center}" cy="${y(0) - 4}" r="3"/>`;
     let offset = 0;
     return data!.cards.slice().sort((a, b) => cardKey(a.card).localeCompare(cardKey(b.card))).map(({ card, yen: value }) => {
       offset += value;
-      return value > 0 ? `<rect class="money-segment" x="${center - 13}" y="${y(offset)}" width="26" height="${plotBottom - y(value)}" fill="${colors.get(cardKey(card))}"/>` : "";
+      if (value === 0) return "";
+      const status = data!.status === "provisional" ? " 未確定" : "";
+      const label = `${month} ${card} ${yen(value)}${status}`;
+      return `<rect class="money-segment" tabindex="0" role="button" aria-label="${esc(label)}"
+        data-month="${month}" data-card="${esc(card)}" data-yen="${value}" data-status="${status.trim()}"
+        x="${center - 13}" y="${y(offset)}" width="26" height="${plotBottom - y(value)}" fill="${colors.get(cardKey(card))}"/>`;
     }).join("");
   }).join("");
   const state = ({ data, amount }: MoneyMonth) =>
@@ -77,7 +82,7 @@ function monthlyChart(
     <rect width="12" height="12" rx="2" fill="${colors.get(key)}"/></svg>`;
   return `<div class="money-chart">
     <h3>月ごとの引き落とし額</h3>
-    <p class="dash-note">支払月までの12か月。月を選ぶとカード別の金額が表示されます。</p>
+    <p class="dash-note">支払月までの12か月。棒の色にカーソルを合わせるかタップすると金額が表示されます。</p>
     ${visibleKeys.size || limits.length ? `<ul class="money-legend" aria-label="グラフの凡例">
       ${[...colors.keys()].filter((key) => visibleKeys.has(key)).map((key) =>
         `<li>${swatch(key)}${esc(labels.get(key))}</li>`).join("")}
@@ -91,8 +96,8 @@ function monthlyChart(
       </svg>
       <div class="money-scroll" role="region" aria-label="月別グラフ、横にスクロールできます" tabindex="0">
         <div class="money-plot">
-          <svg class="money-stack" viewBox="0 0 ${plotWidth} 196" preserveAspectRatio="none" aria-hidden="true">
-            ${ticks.map((tick) => `<line class="money-gridline" x1="0" x2="${plotWidth}" y1="${y(tick)}" y2="${y(tick)}"/>`).join("")}
+          <svg class="money-stack" viewBox="0 0 ${plotWidth} 196" preserveAspectRatio="none" role="group" aria-label="カード別の棒">
+            ${ticks.map((tick) => `<line aria-hidden="true" class="money-gridline" x1="0" x2="${plotWidth}" y1="${y(tick)}" y2="${y(tick)}"/>`).join("")}
             ${monthlyBars}${markers}
           </svg>
           <div class="money-bars">
@@ -105,6 +110,7 @@ function monthlyChart(
         </div>
       </div>
     </div>
+    <div class="money-tooltip" role="tooltip" hidden><small></small><span></span><strong></strong></div>
     <div id="money-chart-detail" aria-live="polite">${sequence.map(({ month, data, amount }) =>
       `<div data-money-detail="${month}" ${month === selected ? "" : "hidden"}>
         <p><strong>${month} ・ ${amount === undefined ? "未取得" : yen(amount)}</strong>
@@ -115,25 +121,47 @@ function monthlyChart(
   </div>`;
 }
 
-function cashflowPanel(
+const monthLabel = (month: string) => month.replace("-", "年") + "月";
+
+const takeHome = (income: MoneyCashflowInput["income"]) => income.yen + (income.commuteYen ?? 0);
+
+function budgetForecast(
   plan: MoneyCashflowInput | undefined,
   budget: { ideal: number | null; limit: number | null } | undefined,
+  latest: MoneyMonthInput | undefined,
 ) {
+  const bankTotal = total(plan?.bank ?? []);
+  const cardTotal = total(plan?.card ?? []);
+  const actual = latest ? total(latest.cards) : null;
+  const targets = [budget?.ideal, budget?.limit];
+  const signedYen = (amount: number) => `${amount < 0 ? "−" : ""}${yen(Math.abs(amount))}`;
+  const cells = (format: (target: number) => string, missing = "—") => targets
+    .map((target) => `<td>${target == null ? missing : format(target)}</td>`).join("");
+  const difference = (target: number) => {
+    if (actual === null) return "—";
+    if (actual === target) return "差なし";
+    return `${yen(Math.abs(actual - target))}${actual > target ? "超過" : "下回る"}`;
+  };
+  return `<table class="money-scenarios">
+    <thead><tr><th scope="col">項目</th><th scope="col">理想額</th><th scope="col">上限額</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">月のクレカ予算額</th>${cells(yen, "未設定")}</tr>
+      <tr><th scope="row">月のクレカ変動費</th>${cells((target) => plan ? signedYen(target - cardTotal) : "—")}</tr>
+      <tr><th scope="row">現金貯蓄<small>通常月の見込み</small></th>
+        ${cells((target) => plan ? signedYen(takeHome(plan.income) - bankTotal - target) : "—")}</tr>
+      <tr class="money-actual"><th scope="row">予算との差（実績）
+        <small>${latest && actual !== null ?
+          `<time datetime="${latest.month}">${monthLabel(latest.month)}</time> ・ ${latest.status === "provisional" ? "未確定" : "確定"}<br>${yen(actual)}` :
+          "引き落としの記録なし"}</small></th>${cells(difference)}</tr>
+    </tbody>
+  </table>`;
+}
+
+function cashflowPanel(plan: MoneyCashflowInput | undefined) {
   const groups = [
     { key: "bank", title: "毎月の銀行引き落とし", items: plan?.bank ?? [] },
     { key: "card", title: "クレカ固定費", items: plan?.card ?? [] },
   ];
-  const bankTotal = groups[0].items.reduce((sum, item) => sum + item.yen, 0);
-  const cardTotal = groups[1].items.reduce((sum, item) => sum + item.yen, 0);
-  const signedYen = (amount: number) => amount === 0 ? yen(0) : `${amount < 0 ? "−" : ""}${yen(Math.abs(amount))}`;
-  const monthLabel = (month: string) => month.replace("-", "年") + "月";
-  const scenario = (target: number | null | undefined) => target == null || !plan ? null : {
-    variable: target - cardTotal,
-    daily: Math.round((target - cardTotal) / 30),
-    cash: plan.income.yen - bankTotal - target,
-  };
-  const ideal = scenario(budget?.ideal);
-  const limit = scenario(budget?.limit);
   function fields(key: string, label: string, items: { label: string; yen: number }[], isMonth = false) {
     const count = Math.min(12, Math.max(isMonth ? 3 : 5, items.length + 1));
     return `<fieldset class="money-plan-fields"><legend>${label}</legend>
@@ -149,10 +177,10 @@ function cashflowPanel(
   }
   return `<div class="money-cashflow">
     ${plan ? `
-      ${groups.map(({ key, title, items }) => `<section class="money-cost-group">
+      ${groups.map(({ title, items }) => `<section class="money-cost-group">
         <h3>${title}</h3>
         <dl class="money-budget">${items.map(({ label, yen: value }) => `<div><dt>${esc(label)}</dt><dd>${yen(value)}</dd></div>`).join("")}
-          <div class="money-cost-total"><dt>合計</dt><dd>${yen(key === "bank" ? bankTotal : cardTotal)}</dd></div>
+          <div class="money-cost-total"><dt>合計</dt><dd>${yen(total(items))}</dd></div>
         </dl>
       </section>`).join("")}
       <section class="money-cost-group">
@@ -160,30 +188,20 @@ function cashflowPanel(
         <dl class="money-budget">
           ${plan.overrides.slice().sort((a, b) => a.month.localeCompare(b.month)).map(({ month, yen: value }) =>
             `<div><dt>${monthLabel(month)}</dt><dd>${yen(value)}</dd></div>`).join("")}
-          <div class="money-cost-total"><dt>${monthLabel(plan.income.from)}以降の通常月</dt><dd>${yen(plan.income.yen)}</dd></div>
+          <div class="money-cost-total"><dt>${monthLabel(plan.income.from)}以降の通常月</dt><dd>${yen(takeHome(plan.income))}</dd></div>
+          ${plan.income.commuteYen !== undefined ? `<div><dt>基本の手取り見込み</dt><dd>${yen(plan.income.yen)}</dd></div>
+          <div><dt>通勤手当（仮・実額未確定）</dt><dd>${yen(plan.income.commuteYen)}</dd></div>` : ""}
         </dl>
       </section>
-      <section class="money-cost-group">
-        <h3>通常月の収支見込み</h3>
-        <table class="money-scenarios">
-          <thead><tr><th scope="col">項目</th><th scope="col">理想額</th><th scope="col">上限額</th></tr></thead>
-          <tbody>${[
-            ["クレカ変動費", "variable"], ["1日あたり（30日）", "daily"], ["現金貯蓄", "cash"],
-          ].map(([label, key]) => {
-            const metric = key as "variable" | "daily" | "cash";
-            return `<tr><th scope="row">${label}</th><td>${ideal ? signedYen(ideal[metric]) : "—"}</td>
-              <td>${limit ? signedYen(limit[metric]) : "—"}</td></tr>`;
-          }).join("")}</tbody>
-        </table>
-        <p class="dash-note">現金貯蓄＝手取り−銀行固定費−クレカ総額</p>
-      </section>` : ""}
+      ` : ""}
     <details><summary>${plan ? "固定費・手取り見込みを編集" : "固定費・手取り見込みを設定"}</summary>
       <form id="money-save-cashflow">
         ${groups.map(({ key, title, items }) => fields(key, title, items)).join("")}
         <fieldset class="money-plan-fields"><legend>通常月の手取り見込み</legend>
           <div class="money-plan-row">
             <label>開始月<input name="income-from" type="month" pattern="[0-9]{4}-(0[1-9]|1[0-2])" required value="${plan?.income.from ?? ""}"></label>
-            <label>手取り（円）${inputYen("income-yen", plan?.income.yen ?? null, true)}</label>
+            <label>基本の手取り（円）${inputYen("income-yen", plan?.income.yen ?? null, true)}</label>
+            <label>通勤手当の仮額（円）${inputYen("income-commute", plan?.income.commuteYen ?? null)}</label>
           </div>
         </fieldset>
         ${fields("overrides", "通常月と異なる手取り見込み", (plan?.overrides ?? []).map(({ month, yen }) => ({ label: month, yen })), true)}
@@ -196,7 +214,62 @@ function cashflowPanel(
 export function createMoney({ rows, screen, save }: ViewContext) {
   let selected = "";
 
+  let activeTooltip: { segment: SVGRectElement; box: HTMLElement } | undefined;
+  const segmentAt = (target: EventTarget | null) =>
+    target instanceof SVGRectElement && target.classList.contains("money-segment") ? target : null;
+
+  function closeTooltip() {
+    if (!activeTooltip) return;
+    activeTooltip.box.hidden = true;
+    activeTooltip = undefined;
+  }
+
+  function showTooltip(segment: SVGRectElement, box: HTMLElement) {
+    if (activeTooltip?.segment === segment) return;
+    closeTooltip();
+    activeTooltip = { segment, box };
+    box.querySelector("small")!.textContent = [segment.dataset.month, segment.dataset.status].filter(Boolean).join(" ・ ");
+    box.querySelector("span")!.textContent = segment.dataset.card ?? "";
+    box.querySelector("strong")!.textContent = yen(Number(segment.dataset.yen));
+    box.hidden = false;
+    positionTooltip();
+  }
+
+  function positionTooltip() {
+    if (!activeTooltip) return;
+    const { segment, box } = activeTooltip;
+    const scroller = segment.closest(".money-scroll");
+    if (!segment.isConnected || !scroller) return closeTooltip();
+    const clip = scroller.getBoundingClientRect();
+    const anchor = segment.getBoundingClientRect();
+    const bubble = box.getBoundingClientRect();
+    const gap = 8;
+    const viewportWidth = document.documentElement.clientWidth;
+    const viewportHeight = document.documentElement.clientHeight;
+    const visibleLeft = Math.max(anchor.left, clip.left, 0);
+    const visibleRight = Math.min(anchor.right, clip.right, viewportWidth);
+    if (visibleLeft >= visibleRight || anchor.bottom < 0 || anchor.top > viewportHeight) return closeTooltip();
+    const left = (visibleLeft + visibleRight - bubble.width) / 2;
+    const above = anchor.top - bubble.height - gap;
+    const top = above >= gap ? above : anchor.bottom + gap;
+    box.style.left = `${Math.max(gap, Math.min(left, viewportWidth - bubble.width - gap))}px`;
+    box.style.top = `${Math.max(gap, Math.min(top, viewportHeight - bubble.height - gap))}px`;
+  }
+
+  document.addEventListener("pointerdown", (event) => {
+    if (!segmentAt(event.target)) closeTooltip();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && activeTooltip) {
+      event.preventDefault();
+      closeTooltip();
+    }
+  });
+  document.addEventListener("scroll", positionTooltip, { capture: true, passive: true });
+  window.addEventListener("resize", positionTooltip);
+
   function render(message = "") {
+    closeTooltip();
     const today = jstDate();
     const current = today.slice(0, 7);
     selected ||= current;
@@ -221,15 +294,7 @@ export function createMoney({ rows, screen, save }: ViewContext) {
       .sort((a, b) => b.checkedOn.localeCompare(a.checkedOn))[0];
     const latestMonth = [...monthly.keys()].sort().at(-1);
     const latest = latestMonth ? monthly.get(latestMonth) : undefined;
-    const latestAmount = latest && total(latest.cards);
     const amount = snapshot && total(snapshot.cards);
-    const compare = (target: number | null | undefined) => {
-      if (target == null) return "未設定";
-      if (latestAmount === undefined) return yen(target);
-      const difference = target - latestAmount;
-      return `${yen(target)} ・ ${difference === 0 ? "差なし" :
-        `${yen(Math.abs(difference))}${difference < 0 ? "超過" : "下回る"}`}`;
-    };
     const status = (record: MoneyMonthInput) => record.status === "confirmed" ? "確定" : "未確定";
     screen(`<section class="money-view">
       <a class="back" href="#shelf">← 学習の本棚</a>
@@ -289,12 +354,8 @@ export function createMoney({ rows, screen, save }: ViewContext) {
         </details>
       </section>
       <section class="card" aria-labelledby="money-budget-title">
-        <h2 id="money-budget-title">予算</h2>
-        <p>${latestMonth ? `直近の記録 ${latestMonth} ・ ${yen(latestAmount!)}${latest?.status === "provisional" ? "（未確定）" : ""}` : "比較できる月の記録はありません。"}</p>
-        <dl class="money-budget">
-          <div><dt>月の理想額</dt><dd>${compare(budget?.ideal)}</dd></div>
-          <div><dt>月の上限額</dt><dd>${compare(budget?.limit)}</dd></div>
-        </dl>
+        <h2 id="money-budget-title">予算と通常月の収支見込み</h2>
+        ${budgetForecast(cashflow, budget, latest)}
         <details><summary>予算を編集</summary>
           <form id="money-save-budget">
             <div class="row">
@@ -305,7 +366,7 @@ export function createMoney({ rows, screen, save }: ViewContext) {
             <button class="primary">予算を保存</button>
           </form>
         </details>
-        ${cashflowPanel(cashflow, budget)}
+        ${cashflowPanel(cashflow)}
       </section>
       </div>
     </section>`);
@@ -321,7 +382,35 @@ export function createMoney({ rows, screen, save }: ViewContext) {
     const chart = element(".money-chart");
     const scroller = element(".money-scroll");
     scroller.scrollLeft = scroller.scrollWidth;
+    const plot = chart.querySelector<SVGSVGElement>(".money-stack")!;
+    const tooltip = element(".money-tooltip");
+    plot.onpointerover = (event) => {
+      const segment = segmentAt(event.target);
+      if (segment && event.pointerType !== "touch") showTooltip(segment, tooltip);
+    };
+    plot.onpointerout = (event) => {
+      if (segmentAt(event.target) === activeTooltip?.segment && event.pointerType !== "touch") closeTooltip();
+    };
+    plot.addEventListener("focusin", (event) => {
+      const segment = segmentAt(event.target);
+      if (segment) showTooltip(segment, tooltip);
+    });
+    plot.addEventListener("focusout", () => closeTooltip());
+    chart.addEventListener("keydown", (event) => {
+      const segment = segmentAt(event.target);
+      if (segment && (event.key === "Enter" || event.key === " ")) {
+        event.preventDefault();
+        showTooltip(segment, tooltip);
+      }
+    });
     chart.onclick = (event) => {
+      const segment = segmentAt(event.target);
+      if (segment) {
+        event.stopPropagation();
+        showTooltip(segment, tooltip);
+        return;
+      }
+      closeTooltip();
       const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-money-bar]") : null;
       if (!button) return;
       event.stopPropagation();
@@ -374,7 +463,11 @@ export function createMoney({ rows, screen, save }: ViewContext) {
       }
       const data: MoneyCashflowInput = {
         kind: "money-cashflow", bank: readItems("bank"), card: readItems("card"),
-        income: { from: String(fields.get("income-from")), yen: Number(fields.get("income-yen")) },
+        income: {
+          from: String(fields.get("income-from")),
+          yen: Number(fields.get("income-yen")),
+          commuteYen: optionalYen("income-commute") ?? undefined,
+        },
         overrides: readItems("overrides").map(({ label, yen }) => ({ month: label, yen })),
       };
       if (!validMoney(data))
