@@ -152,6 +152,33 @@ export const jstDate = (time = Date.now()) =>
 export function validMoney(e, today = jstDate()) {
   const hasOnly = (value, fields) => Object.keys(value).every((key) => fields.includes(key));
   const yen = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 999999999;
+  if (e.kind === "money-cashflow") {
+    const month = (value) => typeof value === "string" && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value);
+    const costs = (items) => Array.isArray(items) && items.length <= 12 &&
+      items.every((item) => item && hasOnly(item, ["label", "yen"]) &&
+        str(item.label, 50) && item.label.trim() === item.label && item.label.length > 0 && yen(item.yen)) &&
+      new Set(items.map((item) => item.label.normalize("NFKC").toLowerCase())).size === items.length;
+    return hasOnly(e, ["kind", "id", "time", "bank", "card", "income", "overrides"]) &&
+      costs(e.bank) && costs(e.card) && e.income && hasOnly(e.income, ["from", "yen"]) &&
+      month(e.income.from) && yen(e.income.yen) && Array.isArray(e.overrides) && e.overrides.length <= 12 &&
+      e.overrides.every((item) => item && hasOnly(item, ["month", "yen"]) && month(item.month) && yen(item.yen)) &&
+      new Set(e.overrides.map((item) => item.month)).size === e.overrides.length;
+  }
+  if (e.kind === "money-goal") {
+    const amounts = ["assetMust", "assetWant", "cashMust", "cashWant", "nisaMonthly", "idecoMonthly"];
+    return hasOnly(e, ["kind", "id", "time", "year", ...amounts]) &&
+      Number.isInteger(e.year) && e.year >= 1900 && e.year <= 9999 &&
+      amounts.every((key) => yen(e[key])) &&
+      e.assetMust > 0 && e.cashMust > 0 && e.assetWant >= e.assetMust && e.cashWant >= e.cashMust;
+  }
+  if (e.kind === "money-assets") {
+    const amounts = ["total", "cash", "funds", "pension"];
+    return hasOnly(e, ["kind", "id", "time", "checkedOn", "source", "cashPartialAsOf", ...amounts]) &&
+      validDate(e.checkedOn) && e.checkedOn <= today &&
+      ["bank", "money-forward", "manual"].includes(e.source) &&
+      amounts.every((key) => yen(e[key])) && e.cash + e.funds + e.pension <= e.total &&
+      (e.cashPartialAsOf === undefined || (validDate(e.cashPartialAsOf) && e.cashPartialAsOf < e.checkedOn));
+  }
   if (e.kind === "money-budget") {
     return hasOnly(e, ["kind", "id", "time", "ideal", "limit"]) &&
       (e.ideal === null || yen(e.ideal)) && (e.limit === null || yen(e.limit)) &&
@@ -178,7 +205,7 @@ export function valid(e) {
     Math.abs(Date.now() - e.time) > 86400000
   )
     return false;
-  if (e.kind === "money-month" || e.kind === "money-budget") return validMoney(e);
+  if (["money-month", "money-budget", "money-goal", "money-assets", "money-cashflow"].includes(e.kind)) return validMoney(e);
   if (e.kind === "cover")
     return str(e.parent, 36) && (e.cover === "" || coverOK(e.cover));
   if (e.kind === "book" && e.cover !== undefined && !coverOK(e.cover))

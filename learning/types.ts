@@ -88,8 +88,35 @@ export type MoneyBudgetInput = {
   ideal: number | null;
   limit: number | null;
 };
+export type MoneyGoalInput = {
+  kind: "money-goal";
+  year: number;
+  assetMust: number;
+  assetWant: number;
+  cashMust: number;
+  cashWant: number;
+  nisaMonthly: number;
+  idecoMonthly: number;
+};
+export type MoneyAssetInput = {
+  kind: "money-assets";
+  checkedOn: string;
+  source: MoneyMonthInput["source"];
+  total: number;
+  cash: number;
+  funds: number;
+  pension: number;
+  cashPartialAsOf?: string;
+};
+export type MoneyCashflowInput = {
+  kind: "money-cashflow";
+  bank: { label: string; yen: number }[];
+  card: { label: string; yen: number }[];
+  income: { from: string; yen: number };
+  overrides: { month: string; yen: number }[];
+};
 export type EntryInput =
-  BookInput | ChapterInput | CoverInput | StudyInput | RestInput | LessonInput | SessionInput | ReadingPlanInput | CoachAdviceInput | MoneyMonthInput | MoneyBudgetInput;
+  BookInput | ChapterInput | CoverInput | StudyInput | RestInput | LessonInput | SessionInput | ReadingPlanInput | CoachAdviceInput | MoneyMonthInput | MoneyBudgetInput | MoneyGoalInput | MoneyAssetInput | MoneyCashflowInput;
 export type Entry = EntryInput & Stored;
 
 export type Chapter = {

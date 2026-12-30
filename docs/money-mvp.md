@@ -40,3 +40,14 @@
 ```
 
 `ideal` と `limit` は整数円または `null`（未設定）。両方を設定する場合、上限額は理想額以上。実績が未取得の月では予算との差を表示しない。
+
+## 資産と目標
+
+目標と資産のスナップショットも、ローカル版の `POST /save` に保存する。これらの登録はAPIから行う。画面では最新の目標と、確認日が最新の資産を表示する。確認日が同じ場合は新しい保存を表示する。目標額・積立額・残高はすべて整数円。
+
+- `money-goal` は共通の `id` と `time` に加え、`year`、総資産の `assetMust` と `assetWant`、現金の `cashMust` と `cashWant`、月の積立額の `nisaMonthly` と `idecoMonthly` を受け取る。
+- `money-assets` は共通の `id` と `time` に加え、`checkedOn`、`source`、`total`、`cash`、`funds`（投資信託）、`pension`（年金）を受け取る。現金の一部に確認日より古い残高が含まれる場合は、任意の `cashPartialAsOf` にその日付を指定する。
+
+## 固定費と手取り見込み
+
+`money-cashflow` は共通の `id` と `time` に加え、`bank` と `card`（各 `{label, yen}` の配列）、通常月の `income`（`{from, yen}`）、月別の例外 `overrides`（`{month, yen}` の配列）を受け取る。月は `YYYY-MM`、金額は整数円。画面の予算ブロックから編集できる。通常月の見込みは最新の計画と既存の予算を用いて計算する。例外月の手取り見込みは別に表示する。

@@ -224,7 +224,7 @@ createServer(async (req, res) => {
     }
     if (route === "/list") return send(200, await store.list(user));
     if (route === "/save" && isEntry(input)) {
-      if (store.kind !== "local" && (input.kind === "money-month" || input.kind === "money-budget"))
+      if (store.kind !== "local" && input.kind.startsWith("money-"))
         return send(403, {});
       const rows = await store.list(user);
       if (input.kind === "coach-advice" &&
