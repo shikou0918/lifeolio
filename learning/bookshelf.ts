@@ -8,12 +8,13 @@ import {
   readingProgress,
   savedLessons,
 } from "./library.js";
+import { manualStudyForm } from "./manual-study.js";
 import { coverOK } from "./model.js";
 import type { Book, Chapter, Lesson, ViewContext } from "./types.js";
 
 type BookshelfContext = ViewContext & {
   cards: (items: Lesson[]) => string;
-  ask: (book?: Book, chapter?: Chapter) => void;
+  cloud: () => boolean;
   route: () => void;
 };
 
@@ -24,7 +25,7 @@ export function createBookshelf({
   run,
   save,
   cards,
-  ask,
+  cloud,
   route,
 }: BookshelfContext) {
   let chapterScrollHash: string | null = null;
@@ -92,7 +93,7 @@ export function createBookshelf({
     const demo = examples.some((example) => example === book);
     const base = "#book/" + esc(book.id);
     screen(`<a class="back" href="#shelf">← 本棚</a><h1>${esc(book.title)}</h1>
- ${!demo && !book.derived ? `<section class="book-timer" data-book-timer="${esc(book.id)}" hidden></section>` : ""}
+ ${!cloud() && !demo && !book.derived ? manualStudyForm(rows(), book.id) : ""}
  ${
    progressNotes.length
      ? `<details ${requestedProgress ? "open" : ""}><summary>読書進捗${rate === undefined ? "" : ` ${rate}%`}</summary>
@@ -121,7 +122,7 @@ export function createBookshelf({
  <h3 id="chapter-points" tabindex="-1">この章のポイント</h3><ol class="keypoints">${chosen.points.map((p) => "<li>" + esc(p) + "</li>").join("")}</ol>
  ${chosen.hint ? `<p class="hint">${esc(chosen.hint)}</p>` : ""}
  ${chosen.items?.length ? "<h3>関連教材</h3>" + cards(chosen.items) : ""}
- ${!demo && !chosen.derived ? '<div class="row"><button id="editChapter">要点を編集</button><button class="primary" id="chapterAsk">この章で質問する</button></div>' : ""}`
+ ${!demo && !chosen.derived ? '<div class="row"><button id="editChapter">要点を編集</button></div>' : ""}`
      : "<h2>最初の章を追加しましょう</h2><p>章のタイトルと覚えておきたいことを入力できます。</p>"
  }</article></div>`);
     // Only a deliberate chapter selection scrolls, not a reload or a direct link.
@@ -175,8 +176,6 @@ export function createBookshelf({
         );
     const editChapter = view.querySelector<HTMLButtonElement>("#editChapter");
     if (editChapter) editChapter.onclick = () => editor(book, chosen);
-    const chapterAsk = view.querySelector<HTMLButtonElement>("#chapterAsk");
-    if (chapterAsk) chapterAsk.onclick = () => ask(book, chosen);
   }
   function editor(book?: Book, chapter?: Chapter) {
     screen(

@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { chromium } from "playwright-core";
@@ -19,60 +23,58 @@ test("タイマー集計：本別・自由学習・過去日・理解評価の�
   assert.deepEqual(dashboard(entries,"week",now).slice(0,2).map(x=>[x.count,x.minutes,x.yes]),[[1,1,0],[3,7,1]]);
 });
 
-test("本別タイマーを別ブラウザで引継ぎ・一時停止・再開・終了、手入力", async t => {
-  const server = spawn(process.execPath, ["dist/server.js"], {env:{PATH:process.env.PATH,PORT:"0",TEST_DB:":memory:"}});
-  t.after(()=>server.kill());
-  const [line] = await once(server.stdout,"data");
+test("旧タイマーは操作できず、過去の実績と本別・自由学習の手入力を保持", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "lifeolio-study-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const filename = join(directory, "test.sqlite");
+  const time = Date.now();
+  const book = { kind: "book", id: crypto.randomUUID(), time, title: "テスト書籍" };
+  const session = {
+    kind: "session", id: crypto.randomUUID(), time, bookId: book.id,
+    method: "timer", seconds: 180, studyDay: day(time),
+  };
+  const legacyTimer = {
+    id: crypto.randomUUID(), bookId: book.id, bookTitle: book.title,
+    elapsedMs: 30_000, startedAt: null, revision: 1,
+  };
+  const database = new DatabaseSync(filename);
+  database.exec("CREATE TABLE events(owner TEXT,id TEXT,payload TEXT,PRIMARY KEY(owner,id)); CREATE TABLE active_timers(owner TEXT PRIMARY KEY,payload TEXT NOT NULL)");
+  const insert = database.prepare("INSERT INTO events VALUES(?,?,?)");
+  for (const entry of [book, session]) insert.run("local", entry.id, JSON.stringify(entry));
+  database.prepare("INSERT INTO active_timers VALUES(?,?)").run("local", JSON.stringify(legacyTimer));
+  database.close();
+  const server = spawn(process.execPath, ["dist/server.js"], {
+    env: { PATH: process.env.PATH, PORT: "0", TEST_DB: filename },
+  });
+  t.after(() => server.kill());
+  const [line] = await once(server.stdout, "data");
   const url = line.toString().trim().split(" ").at(-1);
-  const browser = await chromium.launch({channel:"chrome"});
-  t.after(()=>browser.close());
-  const p = await browser.newPage({viewport:{width:1200,height:900},serviceWorkers:"block"});
-  const phone = await browser.newPage({viewport:{width:390,height:844},serviceWorkers:"block"});
-  const book = {kind:"book",id:crypto.randomUUID(),time:Date.now(),title:"テスト書籍"};
-  assert.equal((await p.request.post(url+"/save",{data:book})).status(),200);
-  await p.goto(url+"/#book/"+book.id);
-  await p.locator(".book-timer [data-timer-action=start]").click();
-  await p.getByText("計測中・別画面でも継続").waitFor();
-  const read = async () => (await (await p.request.post(url+"/timer",{data:{action:"status"}})).json()).active;
-  const running = await read();
-  assert.equal(running.bookId,book.id);
-  await phone.goto(url+"/#book/"+book.id);
-  await phone.locator("#timer-bar [data-timer-action=pause]").click();
-  await phone.getByText("一時停止中").waitFor();
-  const paused = await read();
-  assert.equal(paused.startedAt,null);
-  assert.ok(paused.elapsedMs>=0);
-  const stale = await p.request.post(url+"/timer",{data:{action:"finish",id:running.id,revision:running.revision}});
-  assert.equal(stale.status(),409);
-  await phone.reload();
-  await phone.locator("[data-timer-action=resume]").click();
-  await phone.getByText("計測中・別画面でも継続").waitFor();
-  await phone.waitForTimeout(1050);
-  await phone.locator("[data-timer-action=finish]").click();
-  await phone.getByText("学習時間を記録しました。").waitFor();
-  assert.equal(await read(),null);
-  let rows = await (await p.request.post(url+"/list",{data:{}})).json();
-  assert.equal(rows.filter(x=>x.kind==="session").length,1);
-  assert.equal(rows.find(x=>x.kind==="session").bookId,book.id);
-  assert.equal(rows.find(x=>x.kind==="session").method,"timer");
-  assert.ok(rows.find(x=>x.kind==="session").seconds>=1);
-  await p.reload();
-  await p.locator(".book-timer .timer-manual summary").click();
-  await p.locator(".book-timer [name=manualMinutes]").fill("12");
-  await p.locator(".book-timer button[type=submit]").click();
-  await p.getByText("学習時間を記録しました。").waitFor();
-  await p.click("[data-action=review]");
-  await p.locator(".stats b").first().getByText("2 回",{exact:true}).waitFor();
-  rows = await (await p.request.post(url+"/list",{data:{}})).json();
-  assert.equal(rows.filter(x=>x.kind==="session").length,2);
-  assert.equal(rows.filter(x=>x.kind==="session" && x.method==="manual").length,1);
-  await phone.click("[data-action=home]");
-  await phone.locator("#timer-bar [data-timer-action=start]").click();
-  await phone.getByText("計測中・別画面でも継続").waitFor();
-  assert.equal((await read()).bookId,null);
-  phone.once("dialog",d=>d.accept());
-  await phone.locator("[data-timer-action=discard]").click();
-  await phone.getByText("タイマーを破棄しました。").waitFor();
-  assert.equal(await read(),null);
-  assert.ok(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  const send = (data) => fetch(url + "/timer", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+  });
+  for (const action of ["start", "pause", "resume", "finish", "discard"])
+    assert.equal((await send({ action, id: legacyTimer.id, revision: 1, bookId: book.id })).status, 410);
+  assert.deepEqual((await (await send({ action: "status" })).json()).active, legacyTimer);
+  const browser = await chromium.launch({ channel: "chrome" });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+  const timerRequests = [];
+  page.on("request", (request) => { if (request.url() === url + "/timer") timerRequests.push(request); });
+  await page.goto(url + "/#book/" + book.id);
+  await page.getByText("今日：3分 ｜ 累計：3分", { exact: true }).waitFor();
+  assert.equal(await page.locator("[data-timer-action], #timer-bar, #mode, #chapterAsk").count(), 0);
+  async function record(label, minutes) {
+    await page.getByText(label, { exact: true }).click();
+    await page.locator("#manual-study [name=manualMinutes]").fill(String(minutes));
+    await page.locator("#manual-study button").click();
+    await page.getByText("学習時間を記録しました。", { exact: true }).waitFor();
+  }
+  await record("時間を後から記録", 12);
+  await page.getByText("今日：15分 ｜ 累計：15分", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "振り返り", exact: true }).click();
+  await record("自由学習の時間を記録", 8);
+  await page.locator(".dash-minutes .dash-total").getByText("23 分", { exact: true }).waitFor();
+  await page.reload();
+  await page.locator(".dash-count .dash-total").getByText("3 回", { exact: true }).waitFor();
+  assert.equal(timerRequests.length, 0);
 });

@@ -1,35 +1,29 @@
 import { coachCard } from "./coach.js";
-import { api } from "./api.js";
+import { manualStudyForm } from "./manual-study.js";
 import { element, esc, formText, view } from "./dom.js";
 import { dailyReadingProgress, library, savedLessons } from "./library.js";
-import { answers, dashboard, day, due, flow, path, sample, source, studyMinutes, summary } from "./model.js";
+import { answers, cumulativeStudy, dashboard, day, due, flow, path, studyMinutes, summary } from "./model.js";
 import type {
-  Book,
-  Chapter,
-  Config,
   Diagram,
   FlowDiagram,
   Entry,
   Lesson,
-  LessonContent,
-  LessonInput,
   ViewContext,
 } from "./types.js";
 
-type StudyContext = ViewContext & { config: () => Config; mode: () => string };
+type StudyContext = ViewContext & { cloud: () => boolean };
 
 export function createStudy({
   rows,
   screen,
   go,
-  run,
   save,
-  config,
-  mode,
+  cloud,
 }: StudyContext) {
-  let current: LessonInput | Lesson | null = null;
+  let current: Lesson | null = null;
   let diagramTimer: number | undefined;
   let dashboardPeriod: "last-7-days" | "last-30-days" = "last-7-days";
+  let dashboardMode: "cumulative" | "daily" = "cumulative";
   function stopDiagram() {
     if (diagramTimer !== undefined) window.clearInterval(diagramTimer);
     diagramTimer = undefined;
@@ -41,8 +35,8 @@ export function createStudy({
       '<div class="tiles">' +
       items
         .map((x) => {
-          const next = due(rows(), x.id);
-          return `<button data-open="${esc(x.id)}"><small>${x.sample ? "サンプル" : "AI"} ・ ${esc(x.book || "書名なし")}</small><strong>${esc(x.theme)}</strong>${esc(x.question)}<br><small>${next === null ? (answers(rows(), x.id).length ? "復習完了" : "確認問題へ") : "復習 " + date(next)}</small></button>`;
+          const next = due(rows(), x.id, x.previousIds);
+          return `<button data-open="${esc(x.id)}"><small>${x.sample ? "サンプル" : "AI"} ・ ${esc(x.book || "書名なし")}</small><strong>${esc(x.theme)}</strong>${esc(x.question)}<br><small>${next === null ? (answers(rows(), x.id, x.previousIds).length ? "復習完了" : "確認問題へ") : "復習 " + date(next)}</small></button>`;
         })
         .join("") +
       "</div>"
@@ -50,7 +44,10 @@ export function createStudy({
   }
   function dashboardCharts() {
     const now = Date.now();
-    const buckets = dashboard(rows(), dashboardPeriod, now).reverse();
+    const buckets = dashboard(rows(), dashboardPeriod, now);
+    const totals = dashboardMode === "cumulative" ? cumulativeStudy(rows(), buckets) : [];
+    const number = new Intl.NumberFormat("ja-JP", { maximumFractionDigits: 2 });
+    const axisNumber = new Intl.NumberFormat("ja-JP", { notation: "compact", maximumFractionDigits: 1 });
     const weekdays = ["日", "月", "火", "水", "木", "金", "土"];
     const iso = (d: number) => new Date(d * 86400000).toISOString().slice(0, 10);
     const range = (bucket: (typeof buckets)[number]) =>
@@ -58,33 +55,59 @@ export function createStudy({
     const noRecord = (bucket: (typeof buckets)[number]) => bucket.restDays ? "休養" : "未記録";
     const scroll = buckets.length > 7 ? ' class="dash-bars dash-scroll" tabindex="0"' : ' class="dash-bars"';
     const graphs = ([
-      { key: "count", title: "学習回数", unit: "回", color: "count", note: "学習を記録した回数。0分の記録も含みます。" },
-      { key: "minutes", title: "学習時間", unit: "分", color: "minutes", note: "記録された時間の合計。未記録の日は集計しません。" },
-    ] as const).map(({ key, title, unit, color, note }) => {
-      const max = Math.max(1, ...buckets.map((bucket) => bucket[key]));
-      const total = key === "minutes"
+      { key: "count", title: "学習回数", unit: "回" },
+      { key: "minutes", title: "学習時間", unit: "分" },
+    ] as const).map(({ key, title, unit }) => {
+      const hasDailyRecords = buckets.some((bucket) => bucket.count > 0);
+      const dailyTotal = key === "minutes"
         ? studyMinutes(buckets.reduce((n, bucket) => n + bucket.seconds, 0))
         : buckets.reduce((n, bucket) => n + bucket.count, 0);
-      const hasRecords = buckets.some((bucket) => bucket.count > 0);
-      return `<section class="dash-chart dash-${color}" aria-label="${title}">
+      const cumulative = dashboardMode === "cumulative";
+      const values = totals.map((total) => !total.count ? null : key === "count" ? total.count : total.seconds / 60);
+      const latest = values.at(-1);
+      const headline = cumulative ? latest : hasDailyRecords ? dailyTotal : null;
+      const max = Math.max(1, ...buckets.map((bucket) => bucket[key]));
+      return `<section class="dash-chart dash-${key}" aria-label="${title}">
         <h3>${title}</h3>
-        <p class="dash-total">${hasRecords ? total : "—"}<small> ${unit}</small></p>
-        <ol${scroll}>
-        ${buckets.map((bucket) => `<li class="dash-bucket">
-          <time class="dash-date" datetime="${iso(bucket.first)}">${range(bucket)}</time>
-          ${bucket.count
-            ? `<progress aria-hidden="true" value="${bucket[key]}" max="${max}"></progress><strong>${bucket[key]} ${unit}</strong>`
-            : `<span class="dash-no-record"></span><small>${noRecord(bucket)}</small>`}
-        </li>`).join("")}</ol>
-        <p class="dash-note">${note}</p>
+        <p class="dash-total">${headline == null ? "—" : number.format(headline)}<small> ${unit}</small></p>
+        ${cumulative ? cumulativeChart(values, unit) : `<ol${scroll}>
+          ${buckets.slice().reverse().map((bucket) => `<li class="dash-bucket">
+            <time class="dash-date" datetime="${iso(bucket.first)}">${range(bucket)}</time>
+            ${bucket.count
+              ? `<progress aria-hidden="true" value="${bucket[key]}" max="${max}"></progress><strong>${bucket[key]} ${unit}</strong>`
+              : `<span class="dash-no-record"></span><small>${noRecord(bucket)}</small>`}
+          </li>`).join("")}
+        </ol>`}
       </section>`;
+
+      function cumulativeChart(values: (number | null)[], unit: string) {
+        if (latest == null) return '<p class="dash-note">学習の記録はまだありません。</p>';
+        const ceiling = Math.max(1, Math.ceil(latest));
+        const x = (i: number) => 50 + (244 * i) / (buckets.length - 1);
+        const y = (value: number) => 120 - (100 * value) / ceiling;
+        const points = values.flatMap((value, i) => value === null ? [] : [{ x: x(i), y: y(value), i }]);
+        const dates = [0, Math.floor((buckets.length - 1) / 2), buckets.length - 1];
+        const ticks = ceiling === 1 ? [0, 1] : [0, Math.floor(ceiling / 2), ceiling];
+        return `<svg class="dash-line" viewBox="0 0 300 150" aria-hidden="true">
+          ${ticks.map((tick) => `<line class="dash-gridline" x1="50" x2="294" y1="${y(tick)}" y2="${y(tick)}"/>
+            <text x="44" y="${y(tick) + 4}" text-anchor="end">${axisNumber.format(tick)}</text>`).join("")}
+          <text x="44" y="12" text-anchor="end">${unit}</text>
+          <polyline points="${points.map((point) => `${point.x},${point.y}`).join(" ")}"/>
+          ${points.filter(({ i }) => buckets[i].count || i === 0 || i === buckets.length - 1)
+            .map((point) => `<circle cx="${point.x}" cy="${point.y}" r="2.6"/>`).join("")}
+          ${dates.map((i, index) => `<text x="${x(i)}" y="143" text-anchor="${["start", "middle", "end"][index]}">${date(buckets[i].first)}</text>`).join("")}
+        </svg>
+        <details class="dash-values"><summary>日付ごとの累計を見る</summary>
+          <ol${scroll}>${buckets.map((bucket, i) => `<li class="dash-bucket">
+            <time class="dash-date" datetime="${iso(bucket.first)}">${range(bucket)}</time>
+            <strong>${values[i] === null ? "—" : number.format(values[i]) + " " + unit}</strong>
+            ${bucket.count ? "" : `<small>${noRecord(bucket)}</small>`}
+          </li>`).join("")}</ol>
+        </details>`;
+      }
     }).join("");
-    const yes = buckets.reduce((n, bucket) => n + bucket.yes, 0);
-    const no = buckets.reduce((n, bucket) => n + bucket.no, 0);
-    const assessed = yes + no;
-    const ratio = (yes: number, no: number) => Math.round(yes / (yes + no) * 100);
-    const from = iso(buckets.at(-1)!.first);
-    const to = iso(buckets[0].first);
+    const from = iso(buckets[0].first);
+    const to = iso(buckets.at(-1)!.first);
     const reading = library(rows()).flatMap((book) => {
       const observations = dailyReadingProgress(book.chapters)
         .filter(({ date }) => date >= from && date <= to);
@@ -96,20 +119,10 @@ export function createStudy({
         ).join("")}</ul>
       </section>`];
     });
-    return `<div class="dash-grid">${graphs}
-      <section class="dash-chart dash-understanding" aria-label="理解の自己評価">
-        <h3>理解の自己評価</h3>
-        <p class="dash-total">${assessed ? ratio(yes, no) + "%" : "—"}</p>
-        <small class="dash-breakdown">${assessed ? `できた ${yes}件 / 評価 ${assessed}件` : "まだ評価の記録がありません"}</small>
-        <ol${scroll}>
-        ${buckets.map((bucket) => `<li class="dash-bucket">
-          <time class="dash-date" datetime="${iso(bucket.first)}">${range(bucket)}</time>
-          ${bucket.yes + bucket.no
-            ? `<progress aria-hidden="true" value="${bucket.yes}" max="${bucket.yes + bucket.no}"></progress><strong>${bucket.yes}/${bucket.yes + bucket.no} 件</strong>`
-            : `<span class="dash-no-record"></span><small>${bucket.count ? "未評価" : noRecord(bucket)}</small>`}
-        </li>`).join("")}</ol>
-        <p class="dash-note">「できた」の件数 ÷ 自己評価した件数。時間だけの記録は除外します。能力の客観評価ではありません。</p>
-      </section></div>
+    return `<p class="dash-note">${dashboardMode === "cumulative"
+      ? "日本時間。期間より前の記録も含む、日付ごとの累計です。未記録日は累計を繰り越します。"
+      : "今日を含む日本時間の日別集計。新しい日付から表示します。"}</p>
+      <div class="dash-grid dash-series">${graphs}</div>
       <section class="dash-reading">
         <h3>日別の読書進捗</h3>
         <p class="dash-note">書籍ごとに、その日の最後に確認した累積の進捗率を表示します。</p>
@@ -122,23 +135,24 @@ export function createStudy({
     const today = day(Date.now());
     const pending = items
       .flatMap((item) => {
-        const date = due(rows(), item.id);
+        const date = due(rows(), item.id, item.previousIds);
         return date !== null && date <= today ? [{ item, date }] : [];
       })
       .sort((a, b) => a.date - b.date)
       .map(({ item }) => item);
     const target =
       pending[0] ||
-      items.find((x) => !answers(rows(), x.id).length) ||
+      items.find((x) => !answers(rows(), x.id, x.previousIds).length) ||
       items[0];
-    screen(`${coachCard(rows())}<div class="card hero"><div class="tag">TODAY　/　${s.status}</div><h1>${target ? esc(target.theme) : "今日は何を知りたいですか？"}</h1>
- <p>${target ? esc(target.question) : "小さな疑問をひとつ、短い教材にしてみましょう。"}</p>
- ${target ? `<button data-open="${esc(target.id)}">${pending.length ? "復習する" : "続きを開く"} →</button>` : '<button data-action="ask">新しい質問 →</button>'}</div>
+    screen(`${coachCard(rows())}<div class="card hero"><div class="tag">TODAY　/　${s.status}</div><h1>${target ? esc(target.theme) : "まだ教材がありません"}</h1>
+ <p>${target ? esc(target.question) : "保存した教材がここに表示されます。"}</p>
+ ${target ? `<button data-open="${esc(target.id)}">${pending.length ? "復習する" : "続きを開く"} →</button>` : ""}</div>
  <div class="card"><div class="tag">THIS WEEK　/　月曜始まり・日本時間</div><h2>今週の振り返り</h2>
  <div class="stats"><div><small>学習回数</small><b>${s.count} 回</b></div><div><small>合計時間</small><b>${s.minutes} 分</b></div><div><small>再挑戦で理解</small><b>${s.compared ? s.improved + " 回" : "—"}</b></div></div>
  <p>${s.count ? `今週は ${s.count} 回、学びに時間を取りました。` : "今週の記録はまだありません。"}${s.improved ? "前に難しかった問題を説明できました。" : pending.length ? "今日は復習を1問だけ試してみましょう。" : ""}</p>
  <small>再挑戦で理解 ＝ 前回「もう一度」から今回「できた」に変わった回数</small>
  ${s.status === "未記録" ? '<p><button data-action="rest">今日は休養として記録</button></p>' : ""}</div>
+ ${cloud() ? "" : manualStudyForm(rows(), null)}
  <section id="dashboard" class="card learning-dashboard">
    <div class="dash-heading"><div><div class="tag">LEARNING JOURNEY</div><h2>学習の推移</h2></div>
      <div class="dash-range" role="group" aria-label="集計の期間">
@@ -146,21 +160,28 @@ export function createStudy({
        <button type="button" data-dash-period="last-30-days" aria-pressed="${dashboardPeriod === "last-30-days"}">直近30日</button>
      </div>
    </div>
-   <p class="dash-note">今日を含む日本時間の日別集計。新しい日付から表示します。</p>
+   <div class="dash-range dash-mode" role="group" aria-label="グラフの表示">
+     <button type="button" data-dash-mode="cumulative" aria-pressed="${dashboardMode === "cumulative"}">累積（折れ線）</button>
+     <button type="button" data-dash-mode="daily" aria-pressed="${dashboardMode === "daily"}">日別（棒）</button>
+   </div>
    <div id="dashboard-charts">${dashboardCharts()}</div>
  </section>
  <h2>教材一覧 ・ ${items.length}</h2>${items.length ? '<input id="filter" aria-label="教材を検索" placeholder="テーマ・書名・質問で検索"><div id="cards">' + cards(items) + "</div>" : ""}`);
     const dashboardElement = element("#dashboard");
     dashboardElement.onclick = (event) => {
       const button = event.target instanceof Element
-        ? event.target.closest<HTMLButtonElement>("button[data-dash-period]")
+        ? event.target.closest<HTMLButtonElement>("button[data-dash-period], button[data-dash-mode]")
         : null;
       if (!button) return;
       event.preventDefault();
       event.stopPropagation();
-      dashboardPeriod = button.dataset.dashPeriod === "last-30-days" ? "last-30-days" : "last-7-days";
-      dashboardElement.querySelectorAll<HTMLButtonElement>("button[data-dash-period]").forEach((item) => {
-        item.setAttribute("aria-pressed", String(item.dataset.dashPeriod === dashboardPeriod));
+      if (button.dataset.dashPeriod) {
+        dashboardPeriod = button.dataset.dashPeriod === "last-30-days" ? "last-30-days" : "last-7-days";
+      } else {
+        dashboardMode = button.dataset.dashMode === "daily" ? "daily" : "cumulative";
+      }
+      dashboardElement.querySelectorAll<HTMLButtonElement>("button[data-dash-period], button[data-dash-mode]").forEach((item) => {
+        item.setAttribute("aria-pressed", String(item.dataset.dashPeriod === dashboardPeriod || item.dataset.dashMode === dashboardMode));
       });
       element("#dashboard-charts").innerHTML = dashboardCharts();
     };
@@ -175,26 +196,6 @@ export function createStudy({
               .includes(filter.value.toLowerCase()),
           ),
         ));
-  }
-  function ask(book?: Book, chapter?: Chapter) {
-    screen(`<div class="card"><div class="tag">QUESTION</div><h1>新しい質問</h1>
- <p>${config().ai ? "AI には質問とメモだけを送信します。原著は参照しません。" : "AI 未接続 ・ 質問内容にかかわらず固定の DNS サンプルを表示します。"}</p>
- <form id="ask"><label>質問<textarea name="question" rows="2" maxlength="500" required>${config().ai ? "" : "DNS キャッシュはなぜ速い？"}</textarea></label>
- <details><summary>書名・参照位置・メモ（任意）</summary><label>書名<input name="book" maxlength="150"></label><div class="row"><label>位置の種類<select name="unit"><option value="">指定なし</option><option>ページ</option><option>位置No</option><option>％</option></select></label><label>値<input name="position" inputmode="decimal" maxlength="12"></label></div><label>メモ<textarea name="note" maxlength="2000"></textarea></label></details>
- <button class="primary">${config().ai ? "AI で教材を生成" : "DNS サンプルを試す"}</button></form><div id="preview"></div></div>`);
-    if (book && chapter?.id) {
-      element("#ask").dataset.chapter = chapter.id;
-      element<HTMLInputElement>("#ask [name=book]").value = book.title;
-      element<HTMLInputElement>("#ask [name=book]").readOnly = true;
-      element("#ask").insertAdjacentHTML(
-        "afterbegin",
-        `<p>${esc(book.title)} › ${esc(chapter.title)}</p>`,
-      );
-    }
-    element("#ask").oninput = () => {
-      stopDiagram();
-      element("#preview").replaceChildren();
-    };
   }
   function exchangeMap(d: FlowDiagram) {
     const map = d.exchanges!;
@@ -261,6 +262,38 @@ export function createStudy({
       <p class="flow-legend"><span>➝</span> 番号付き矢印＝通信 ｜ 灰色の線＝階層・委任の関係 ｜ 太線＝現在のステップ</p>`;
   }
 
+  function sequenceMap(d: FlowDiagram) {
+    const { left, right, messages } = d.sequence!;
+    const nodes = d.groups.flatMap((group) => group.nodes);
+    let height = 66;
+    const lanes = messages.map((message, index) => {
+      const top = height;
+      height += message.phase ? 79 : 53;
+      const y = height - 15;
+      const path = message.from === "left" ? `M97 ${y} H543` : `M543 ${y} H97`;
+      return `${message.phase ? `<rect class="exchange-boundary" x="17" y="${top}" width="606" height="25" rx="5"/>
+        <text class="exchange-heading" x="27" y="${top + 18}">${esc(message.phase)}</text>` : ""}
+        <g class="exchange-arrow" data-exchange-step="${index}">
+          <text x="320" y="${y - 9}" text-anchor="middle">${esc(message.label)}</text>
+          <path d="${path}" marker-end="url(#sequence-tip)"/>
+        </g>`;
+    });
+    return `<p class="exchange-scroll-hint">スマートフォンでは図の中を横にスクロールできます。</p>
+      <div class="exchange-scroll" tabindex="0" role="region" aria-label="TCPセグメントの時系列">
+      <svg class="exchange-map sequence-map" viewBox="0 0 640 ${height}" role="img" aria-labelledby="sequence-title sequence-desc">
+        <title id="sequence-title">接続確立と双方向のデータ転送</title>
+        <desc id="sequence-desc">${esc(d.frames.map((frame) => frame.detail).join(" "))}</desc>
+        <defs><marker id="sequence-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path fill="#35678a" d="M0 0L8 4L0 8Z"/></marker></defs>
+        <path class="exchange-tree" stroke-dasharray="4 4" d="M92 54 V${height - 5} M548 54 V${height - 5}"/>
+        ${[left, right].map((id, index) => {
+          const x = index === 0 ? 92 : 548;
+          return `<g class="exchange-node"><rect x="${x - 76}" y="14" width="152" height="40" rx="8"/>
+          <text x="${x}" y="39" text-anchor="middle">${esc(nodes.find((node) => node.id === id)?.label)}</text></g>`;
+        }).join("")}
+        ${lanes.join("")}
+      </svg></div>`;
+  }
+
   function animatedDiagram(d: FlowDiagram) {
     const container = element("#diagram");
     let step = 0;
@@ -280,7 +313,7 @@ export function createStudy({
         <button type="button" data-flow="reset">最初から</button>
       </div>
       <progress class="flow-progress" aria-label="図解の進捗" value="1" max="${n}"></progress>
-      ${d.exchanges ? exchangeMap(d) : `<div class="flow-groups">${d.groups.map((g, i) =>
+      ${d.sequence ? sequenceMap(d) : d.exchanges ? exchangeMap(d) : `<div class="flow-groups">${d.groups.map((g, i) =>
         `<section class="flow-group tone-${i}" aria-label="${esc(g.title)}"><h3>${esc(g.title)}</h3><ol>${g.nodes.map((node) =>
           `<li class="flow-node" data-flow-id="${esc(node.id)}"><strong>${esc(node.label)}</strong>${node.detail ? `<small>${esc(node.detail)}</small>` : ""}</li>`
         ).join("")}</ol></section>`
@@ -354,14 +387,14 @@ export function createStudy({
       : "<p>図を表示できません。本文はそのまま読めます。</p>";
   }
   function detail(x: Lesson) {
-    const history: Extract<Entry, { kind: "study" }>[] = answers(rows(), x.id),
+    const history: Extract<Entry, { kind: "study" }>[] = answers(rows(), x.id, x.previousIds),
       last = history.at(-1);
     screen(`<div class="card"><div class="tag">${x.sample ? "DNS サンプル" : "AI 生成"} ・ ${esc(x.book)} ${esc(x.unit)} ${esc(x.position)}</div><h1>${esc(x.theme)}</h1><p>${esc(x.question)}</p><div id="diagram"></div><div class="prose">${esc(x.body)}</div><p>${esc(x.note)}</p></div>
  <div class="card"><h2>確認問題</h2><p>${esc(x.quiz)}</p>
  <form id="study"><label>自分の言葉で回答<textarea name="reply" maxlength="1000"></textarea></label>
  <details><summary>解答例を見る</summary><p>${esc(x.answer)}</p></details>
  <div class="row"><label>自己評価<select name="result"><option value="">時間のみ記録</option><option value="yes">できた</option><option value="no">もう一度</option></select></label><label>学習時間（分）<input required name="minutes" type="number" min="0" max="1440" placeholder="0〜1440"></label></div>
- <p class="dash-note">タイマーで同じ時間を計測している場合は、重複を避けるためここには0分を入力してください。</p>
+ <p class="dash-note">同じ学習時間をすでに記録している場合は、ここには0分を入力してください。</p>
  <button class="primary">学習を記録</button></form></div>
  <div class="card"><h2>回答履歴</h2>${
    last
@@ -396,80 +429,25 @@ export function createStudy({
   }
 
   async function submit(form: HTMLFormElement) {
-    switch (form.id) {
-      case "ask": {
-        const data = {
-          question: formText(form, "question"),
-          book: formText(form, "book"),
-          unit: formText(form, "unit"),
-          position: formText(form, "position"),
-          note: formText(form, "note"),
-        };
-        if (!source(data)) {
-          element<HTMLDetailsElement>("#ask details").open = true;
-          throw Error(
-            "質問と参照位置を確認してください。ページと位置Noは正の整数、％は0〜100です。",
-          );
-        }
-        const content: LessonContent = config().ai
-          ? await api("generate", data)
-          : { ...sample, diagram: { type: "dns" } };
-        current = {
-          ...data,
-          ...content,
-          ...(form.dataset.chapter ? { chapter: form.dataset.chapter } : {}),
-          kind: "lesson",
-        };
-        element("#preview").innerHTML =
-          `<form id="save"><h2>プレビュー ・ ${esc(current.theme)}</h2><label>解説（編集可）<textarea rows="5" required maxlength="10000" name="body">${esc(current.body)}</textarea></label><label>メモから差し替え（Markdown・テキスト）<input id="file" type="file" accept=".md,.txt"></label><div id="diagram"></div><p>確認問題 ・ ${esc(current.quiz)}</p><details><summary>解答例</summary><p>${esc(current.answer)}</p></details><button class="primary">教材を保存</button></form>`;
-        diagram(current.diagram);
-        const file = element<HTMLInputElement>("#file");
-        file.onchange = () =>
-          run(async () => {
-            const f = file.files?.[0];
-            if (!f) return;
-            if (f.size > 40000 || !/\.(md|txt)$/i.test(f.name))
-              throw Error("小さな md / txt ファイルを選択してください。");
-            const text = await f.text();
-            if (!text.trim() || text.length > 10000)
-              throw Error("1〜10000文字で入力してください。");
-            element<HTMLTextAreaElement>("#save textarea").value = text;
-          });
-        element("#preview").scrollIntoView();
-        break;
-      }
-      case "save":
-        if (current)
-          detail(
-            await save(form, { ...current, body: formText(form, "body") }),
-          );
-        break;
-      case "study": {
-        if (!current || !("id" in current)) return;
-        const reply = formText(form, "reply").trim();
-        const result = formText(form, "result");
-        if (Boolean(reply) !== Boolean(result))
-          throw Error(
-            "回答と自己評価を両方入力するか、両方空欄にしてください。",
-          );
-        const lesson = current;
-        await save(form, {
-          kind: "study",
-          parent: lesson.id,
-          minutes: Number(formText(form, "minutes")),
-          reply,
-          result: result ? result === "yes" : null,
-        });
-        detail(lesson);
-        element("#mode").textContent = "学習を記録しました。";
-        setTimeout(() => (element("#mode").textContent = mode()), 4000);
-        break;
-      }
-    }
+    if (form.id !== "study" || !current) return;
+    const reply = formText(form, "reply").trim();
+    const result = formText(form, "result");
+    if (Boolean(reply) !== Boolean(result))
+      throw Error("回答と自己評価を両方入力するか、両方空欄にしてください。");
+    const lesson = current;
+    await save(form, {
+      kind: "study",
+      parent: lesson.id,
+      minutes: Number(formText(form, "minutes")),
+      reply,
+      result: result ? result === "yes" : null,
+    });
+    detail(lesson);
+    element("#notice").textContent = "学習を記録しました。";
   }
 
   function open(id: string) {
-    const lesson = savedLessons(rows()).find((item) => item.id === id);
+    const lesson = savedLessons(rows()).find((item) => item.id === id || item.previousIds?.includes(id));
     if (lesson) detail(lesson);
     return Boolean(lesson);
   }
@@ -481,7 +459,6 @@ export function createStudy({
   return {
     cards,
     review,
-    ask,
     open,
     submit,
     rest,

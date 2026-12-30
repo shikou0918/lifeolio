@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import {
   day,
   dashboard,
+  sample,
+  cumulativeStudy,
   monday,
   summary,
   source,
@@ -54,6 +56,11 @@ const flowFixture = {
 };
 test("Structured diagram revisions preserve the original lesson identity", () => {
   assert.ok(flow(flowFixture));
+  const sequence = { left: "os", right: "app", messages: [
+    { from: "right", label: "SYN" }, { from: "left", label: "SYN-ACK" },
+  ] };
+  assert.ok(flow({ ...flowFixture, sequence }));
+  assert.equal(flow({ ...flowFixture, sequence: { ...sequence, messages: sequence.messages.slice(1) } }), false);
   assert.equal(flow({ ...flowFixture, frames: [{ title: "bad", detail: "bad", active: ["other"] }, flowFixture.frames[1]] }), false);
   const original = { id: crypto.randomUUID(), kind: "lesson", time: Date.now(), theme: "original", chapter: "a", diagram: { type: "dns" } };
   const revision = { ...original, id: crypto.randomUUID(), time: original.time + 1, revisionOf: original.id, theme: "ignored", diagram: flowFixture };
@@ -80,6 +87,14 @@ test("Structured diagram revisions preserve the original lesson identity", () =>
     [{ ...original, diagram: updatedDiagram, note: "DNS reference" }],
   );
   assert.deepEqual(savedLessons([original, { ...revision, chapter: "b" }]), [original]);
+  const prior = { ...original, id: crypto.randomUUID(), theme: "prior" };
+  const merged = { ...revision, mergedFrom: prior.id };
+  const [combined] = savedLessons([original, prior, merged]);
+  assert.equal(savedLessons([original, prior, merged]).length, 1);
+  assert.equal(combined.id, original.id);
+  assert.equal(combined.theme, merged.theme);
+  assert.deepEqual(combined.previousIds, [prior.id]);
+  assert.equal(savedLessons([original, { ...prior, chapter: "b" }, merged]).length, 2);
   assert.deepEqual(savedLessons([original, { ...revision, diagram: { type: "bad" } }]), [original]);
 });
 test("L04 L05 L08 JST 月曜境界、再挑戦、休養、0分", () => {
@@ -168,6 +183,22 @@ test("直近7日・30日: JST の期間境界とセッションの学習日", ()
   assert.deepEqual(results("last-30-days"), [[-29, 1, 2], [-7, 1, 5], [-6, 1, 1.5], [-1, 1, 3], [0, 1, 0]]);
 });
 
+test("累積学習: 期間前の秒数を引き継ぎ、未記録・休養の日は加算しない", () => {
+  const now = Date.parse("2026-12-20T15:00Z");
+  const today = day(now);
+  const session = (studyDay, seconds) => ({ kind: "session", studyDay, seconds, time: now });
+  const rows = [
+    session(today - 31, 7200), session(today - 7, 15),
+    { kind: "rest", time: now - 86400000 },
+    session(today, 0), session(today + 1, 60),
+  ];
+  const totals = (period) => cumulativeStudy(rows, dashboard(rows, period, now));
+  assert.deepEqual(totals("last-7-days").slice(0, 6), Array(6).fill({ count: 2, seconds: 7215 }));
+  assert.deepEqual(totals("last-7-days").at(-1), { count: 3, seconds: 7215 });
+  assert.deepEqual(totals("last-30-days")[0], { count: 1, seconds: 7200 });
+  assert.deepEqual(totals("last-30-days").at(-1), { count: 3, seconds: 7215 });
+});
+
 test("読書進捗: 観測日別に最新の有効な実測値だけを表示", () => {
   const note = (date, time, rate) => ({
     title: `読書進捗（${date}）`, time, points: [`進捗率：${rate}％`],
@@ -247,19 +278,38 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
   const p = await openHome(1200);
   await p.click("[data-action=review]");
   await p.waitForSelector("#dashboard");
-  assert.deepEqual(await p.locator(".dash-total").allTextContents(), ["— 回", "— 分", "—"]);
+  assert.deepEqual(await p.locator(".dash-total").allTextContents(), ["— 回", "— 分"]);
+  assert.equal(await p.locator(".dash-line").count(), 0);
+  assert.equal(await p.locator("[data-dash-mode=cumulative]").getAttribute("aria-pressed"), "true");
+  await p.click("[data-dash-mode=daily]");
   assert.equal(await p.locator(".dash-bars progress").count(), 0);
   await p.click("[data-dash-period=last-30-days]");
   assert.equal(await p.locator(".dash-count .dash-bucket").count(), 30);
   await p.click("[data-dash-period=last-7-days]");
   await p.click("[data-action=home]");
   await p.waitForSelector(".shelves");
-  await p.click("[data-action=ask]");
-  await p.click("#ask button");
+  async function saveFixture(data, time = Date.now()) {
+    const id = crypto.randomUUID();
+    const response = await p.request.post(url + "/save", { data: { ...data, id, time } });
+    assert.equal(response.status(), 200);
+    return id;
+  }
+  const dns = { ...sample, kind: "lesson", question: "DNS?", book: "", unit: "", position: "", note: "" };
+  await saveFixture(dns);
+  await p.reload();
+  await p.locator("#cards button").click();
+  await p.getByText(/^DNS サンプル/).waitFor();
   await p.click("[data-action=hit]");
   assert.equal(await p.locator(".node").count(), 3);
   await p.click("[data-action=miss]");
   assert.equal(await p.locator(".node").count(), 9);
+  await p.reload();
+  await p.waitForSelector("#cards button");
+  assert.equal(await p.locator("#cards button").count(), 1);
+  await p.click("#cards button");
+  await p.fill("[name=reply]", "<b>解答</b>");
+  await p.selectOption("[name=result]", "no");
+  await p.fill("[name=minutes]", "5");
   await p.route(
     "**/save",
     async (route) => {
@@ -268,13 +318,10 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
     },
     { times: 1 },
   );
-  await p.click("#save button.primary");
+  await p.click("#study button");
   await p.waitForSelector("#error:not(:empty)");
-  await p.click("#save button.primary");
-  await p.waitForSelector("#study");
-  await p.reload();
-  await p.waitForSelector("#cards button");
-  assert.equal(await p.locator("#cards button").count(), 1);
+  await p.click("#study button");
+  await p.getByText("学習を記録しました。").waitFor();
   async function record(page, result) {
     await page.click("#cards button");
     await page.fill("[name=reply]", "<b>解答</b>");
@@ -283,7 +330,6 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
     await page.click("#study button");
     await page.getByText("学習を記録しました。").waitFor();
   }
-  await record(p, "no");
   const mobile = await openHome(390);
   await record(mobile, "yes");
   await mobile.getByText(/前回 ・|前回 .*もう一度/).waitFor();
@@ -300,17 +346,23 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
     "10 分",
     "1 回",
   ]);
-  assert.deepEqual(await p.locator(".dash-total").allTextContents(), ["2 回", "10 分", "50%"]);
-  assert.match(await p.locator(".dash-breakdown").textContent(), /できた 1件 \/ 評価 2件/);
+  assert.deepEqual(await p.locator(".dash-total").allTextContents(), ["2 回", "10 分"]);
+  await p.click("[data-dash-mode=daily]");
   assert.equal(await p.locator(".dash-count progress").getAttribute("value"), "2");
   assert.equal(await p.locator(".dash-minutes progress").getAttribute("value"), "10");
-  assert.equal(await p.locator(".dash-understanding progress").getAttribute("value"), "1");
+  assert.equal(await p.getByRole("heading", { name: "理解の自己評価" }).count(), 0);
+  await p.click("[data-dash-mode=cumulative]");
+  assert.equal(await p.locator(".dash-line").count(), 2);
+  await p.locator(".dash-minutes .dash-values summary").click();
+  assert.equal(await p.locator(".dash-minutes .dash-values strong").last().textContent(), "10 分");
   await p.click("[data-dash-period=last-30-days]");
   assert.equal(await p.locator(".dash-count .dash-bucket").count(), 30);
-  assert.deepEqual(await p.locator(".dash-total").allTextContents(), ["2 回", "10 分", "50%"]);
+  assert.deepEqual(await p.locator(".dash-total").allTextContents(), ["2 回", "10 分"]);
   assert.equal(await p.locator("[data-dash-period=last-30-days]").getAttribute("aria-pressed"), "true");
   await mobile.click("[data-action=review]");
   await mobile.waitForSelector("#dashboard");
+  assert.equal(await mobile.locator(".dash-line").count(), 2);
+  await mobile.click("[data-dash-mode=daily]");
   assert.equal(await mobile.locator(".dash-count .dash-bucket").count(), 7);
   await mobile.click("[data-dash-period=last-30-days]");
   assert.equal(await mobile.locator(".dash-count .dash-bucket").count(), 30);
@@ -383,10 +435,10 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
   await mobile.getByText("修正した要点").waitFor();
   await mobile.reload();
   await mobile.getByText("修正した要点").waitFor();
-  await mobile.click("#chapterAsk");
-  await mobile.click("#ask button");
-  await mobile.click("#save button.primary");
-  await mobile.click("#backChapter");
+  const stored = await (await p.request.post(url + "/list", { data: {} })).json();
+  const chapter = stored.find((row) => row.kind === "chapter" && row.title === "通信の基礎");
+  await saveFixture({ ...dns, chapter: chapter.id });
+  await mobile.reload();
   await mobile.waitForSelector("article [data-open]");
   await mobile.click("[data-action=home]");
   await mobile.click('[data-layout="covers"]');
@@ -422,40 +474,7 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
   await mobile.click("[data-action=home]");
   await mobile.waitForSelector(".real-cover");
   assert.equal(await mobile.locator(".real-cover").count(), 2);
-  const other = await openHome(390);
-  await other.route("**/config", (route) =>
-    route.fulfill({ json: { signed: true, ai: true, cloud: true } }),
-  );
-  await other.route(
-    "**/generate",
-    (route) => route.fulfill({ status: 502, json: {} }),
-    { times: 1 },
-  );
-  await other.reload();
-  await other.click("[data-action=ask]");
-  await other.fill("[name=question]", "テスト質問");
-  await other.click("#ask button");
-  await other.waitForSelector("#error:not(:empty)");
-  assert.equal(await other.inputValue("[name=question]"), "テスト質問");
-  await other.route("**/generate", (route) =>
-    route.fulfill({
-      json: {
-        theme: "テスト教材",
-        body: "本文",
-        answer: "例",
-        quiz: "設問",
-        sample: false,
-      },
-    }),
-  );
-  await other.click("#ask button");
-  await other.waitForSelector("#save");
-  async function saveFixture(data, time = Date.now()) {
-    const id = crypto.randomUUID();
-    const response = await p.request.post(url + "/save", { data: { ...data, id, time } });
-    assert.equal(response.status(), 200);
-    return id;
-  }
+  assert.equal(await mobile.locator("[data-action=ask], #chapterAsk, #mode").count(), 0);
   const book = await saveFixture({ kind: "book", title: "動作確認用の書籍" });
   const date = new Date(day(Date.now()) * 86400000).toISOString().slice(0, 10);
   const title = `読書進捗（${date}）`;

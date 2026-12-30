@@ -86,6 +86,16 @@ export function flow(d) {
       ids.add(node.id);
     }
   }
+  if (d.sequence !== undefined) {
+    const sequence = d.sequence;
+    if (d.exchanges !== undefined || !sequence ||
+        ![sequence.left, sequence.right].every((id) => ids.has(id)) ||
+        sequence.left === sequence.right ||
+        !Array.isArray(sequence.messages) || sequence.messages.length !== d.frames.length ||
+        !sequence.messages.every((message) => message &&
+          ["left", "right"].includes(message.from) && nonempty(message.label, 64) &&
+          (message.phase === undefined || nonempty(message.phase, 32)))) return false;
+  }
   if (d.exchanges !== undefined) {
     const map = d.exchanges;
     if (!map || !Array.isArray(map.levels) || map.levels.length < 2 || map.levels.length > 4 ||
@@ -136,6 +146,30 @@ export function validPlan(e) {
       nonempty(t.reason,500) && nonempty(t.outcome,500) && ["通読","重点章"].includes(t.scope) &&
       ["technical","parallel"].includes(t.track) && validUrl(t.url));
 }
+export const jstDate = (time = Date.now()) =>
+  new Date(day(time) * 86400000).toISOString().slice(0, 10);
+
+export function validMoney(e, today = jstDate()) {
+  const hasOnly = (value, fields) => Object.keys(value).every((key) => fields.includes(key));
+  const yen = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 999999999;
+  if (e.kind === "money-budget") {
+    return hasOnly(e, ["kind", "id", "time", "ideal", "limit"]) &&
+      (e.ideal === null || yen(e.ideal)) && (e.limit === null || yen(e.limit)) &&
+      (e.ideal === null || e.limit === null || e.ideal <= e.limit);
+  }
+  return hasOnly(e, ["kind", "id", "time", "month", "checkedOn", "source", "status", "cards"]) &&
+    typeof e.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(e.month) &&
+    e.month >= "1900-01" && e.month <= today.slice(0, 7) &&
+    validDate(e.checkedOn) && e.checkedOn >= e.month + "-01" && e.checkedOn <= today &&
+    ["bank", "money-forward", "manual"].includes(e.source) &&
+    (e.status === "provisional" || (e.status === "confirmed" && e.checkedOn.slice(0, 7) > e.month)) &&
+    Array.isArray(e.cards) && e.cards.length <= 30 && (e.cards.length > 0 || e.status === "confirmed") &&
+    e.cards.every((item) => item && hasOnly(item, ["card", "yen"]) &&
+      str(item.card, 50) && item.card.trim() === item.card && item.card.length > 0 &&
+      !/[\r\n]/.test(item.card) && !/オリコ|orico/i.test(item.card.normalize("NFKC")) && yen(item.yen)) &&
+    new Set(e.cards.map(({ card }) => card.normalize("NFKC").replace(/\s+/g, "").toLowerCase())).size === e.cards.length;
+}
+
 export function valid(e) {
   if (
     !e ||
@@ -144,6 +178,7 @@ export function valid(e) {
     Math.abs(Date.now() - e.time) > 86400000
   )
     return false;
+  if (e.kind === "money-month" || e.kind === "money-budget") return validMoney(e);
   if (e.kind === "cover")
     return str(e.parent, 36) && (e.cover === "" || coverOK(e.cover));
   if (e.kind === "book" && e.cover !== undefined && !coverOK(e.cover))
@@ -167,6 +202,8 @@ export function valid(e) {
       Number.isInteger(e.studyDay) && e.studyDay <= day(Date.now()) && e.studyDay >= day(Date.now()) - 365;
   if (e.kind === "lesson")
     return source(e) && lesson(e) && typeof e.sample === "boolean" &&
+      (e.mergedFrom === undefined || (uuid(e.mergedFrom) && uuid(e.revisionOf) &&
+        uuid(e.chapter) && e.mergedFrom !== e.revisionOf && e.mergedFrom !== e.id)) &&
       (e.revisionOf === undefined ||
         (/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(e.revisionOf) &&
           e.revisionOf !== e.id && flow(e.diagram)));
@@ -182,15 +219,15 @@ export function valid(e) {
       : typeof e.result === "boolean" && !!e.reply.trim())
   );
 }
-export const answers = (rows, id) =>
+export const answers = (rows, id, previousIds = []) =>
   rows
     .filter(
       (x) =>
-        x.kind === "study" && x.parent === id && typeof x.result === "boolean",
+        x.kind === "study" && (x.parent === id || previousIds.includes(x.parent)) && typeof x.result === "boolean",
     )
     .sort((a, b) => a.time - b.time);
-export function due(rows, id) {
-  const list = answers(rows, id);
+export function due(rows, id, previousIds = []) {
+  const list = answers(rows, id, previousIds);
   if (!list.length) return null;
   const start = day(list[0].time);
   let i = 0;
@@ -201,6 +238,21 @@ export const eventDay = (row) => row.kind === "session" ? row.studyDay : day(row
 const isStudy = (row) => row.kind === "study" || row.kind === "session";
 const seconds = (row) => row.kind === "session" ? row.seconds : row.minutes * 60;
 export const studyMinutes = (seconds) => Math.round(seconds / 6) / 10;
+/** @param {{ first: number, count: number, seconds: number }[]} buckets */
+export function cumulativeStudy(rows, buckets) {
+  const first = buckets[0].first;
+  let count = 0, totalSeconds = 0;
+  for (const row of rows) {
+    if (!isStudy(row) || eventDay(row) >= first) continue;
+    count++;
+    totalSeconds += seconds(row);
+  }
+  return buckets.map((bucket) => {
+    count += bucket.count;
+    totalSeconds += bucket.seconds;
+    return { count, seconds: totalSeconds };
+  });
+}
 export function sessionTotals(rows, bookId, now = Date.now()) {
   const records = rows.filter((row) => row.kind === "session" && row.bookId === bookId);
   return { today: records.filter((row) => eventDay(row) === day(now)).reduce((n, row) => n + row.seconds, 0),

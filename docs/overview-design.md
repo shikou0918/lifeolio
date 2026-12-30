@@ -170,6 +170,6 @@ sequenceDiagram
 将来 Mac の電源を切った状態でも利用する場合は、Render などで Node.js を動かし、Supabase Auth と PostgreSQL で本人認証とデータ保存を行う構成を比較対象とする。クラウド版へ切り替える場合は、認証と所有者ごとのアクセス制御を確認してから既存の SQLite データを移行する。
 
 
-## 学習タイマー（ローカル版）
+## 学習時間の記録（ローカル版）
 
-`POST /timer` は status/start/pause/resume/finish/discard を受け付け、共有SQLiteの `active_timers` を所有者ごとに1件管理する。開始・再開の時刻はNode.jsが決め、クライアントは表示のために経過時間を補間する。リビジョン照合で別端末からの古い操作を防ぐ。終了時は `events` に秒単位の session を追加し、active_timers を削除する処理を1つのトランザクションで実行する。時間の手入力は既存の `POST /save` を使う。同期は同じDBへのアクセスであり、端末間コピーではない。Supabase版ではタイマーを表示しない。
+本別・自由学習の手入力は既存の `POST /save` で `session` を追加する。旧タイマー由来の学習履歴も同じ集計に含む。既存の `POST /timer` は `status` のみ読み取り可能で、状態を変更する要求には HTTP 410 を返す。Mac と iPhone は共有 SQLite を参照する。

@@ -36,7 +36,7 @@ test("本棚の紙色を各画面で共有し、システムのダークモー�
     await page.locator("[data-action=review]").click();
     await checkScreen("#dashboard");
     assert.equal(await page.locator(".learning-dashboard").evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(255, 253, 250)");
-    assert.equal(await page.locator(".dash-range [aria-pressed=true]").evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(128, 87, 57)");
+    assert.equal(await page.locator("[data-dash-period][aria-pressed=true]").evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(128, 87, 57)");
     await page.locator("[data-action=roadmap]").click();
     await checkScreen(".reading-roadmap");
     await page.getByRole("button", { name: "検索", exact: true }).click();

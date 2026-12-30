@@ -26,7 +26,7 @@ export type CoachAdviceInput = {
   feedback: string; task: string; basis: string; basedOn: string[];
 };
 export type ReadingPlanInput = { kind: "reading-plan"; goal: string; targets: ReadingTarget[] };
-type SessionInput = { kind: "session"; bookId: string | null; seconds: number; studyDay: number; method?: "timer" | "manual" };
+export type SessionInput = { kind: "session"; bookId: string | null; seconds: number; studyDay: number; method?: "timer" | "manual" };
 export type ActiveTimer = {
   id: string; bookId: string | null; bookTitle: string; elapsedMs: number;
   startedAt: number | null; revision: number;
@@ -35,6 +35,11 @@ export type TimerSnapshot = { active: ActiveTimer | null; now: number; finished?
 
 export type FlowDiagram = {
   type: "flow";
+  sequence?: {
+    left: string;
+    right: string;
+    messages: { from: "left" | "right"; label: string; phase?: string }[];
+  };
   overview?: string[];
   exchanges?: {
     client: string;
@@ -67,10 +72,24 @@ export type Question = {
   note: string;
 };
 export type LessonInput = Question &
-  LessonContent & { kind: "lesson"; chapter?: string; revisionOf?: string };
-export type Lesson = LessonInput & Stored;
+  LessonContent & { kind: "lesson"; chapter?: string; revisionOf?: string; mergedFrom?: string };
+export type Lesson = LessonInput & Stored & { previousIds?: string[] };
+export type CardDebit = { card: string; yen: number };
+export type MoneyMonthInput = {
+  kind: "money-month";
+  month: string;
+  checkedOn: string;
+  source: "bank" | "money-forward" | "manual";
+  status: "provisional" | "confirmed";
+  cards: CardDebit[];
+};
+export type MoneyBudgetInput = {
+  kind: "money-budget";
+  ideal: number | null;
+  limit: number | null;
+};
 export type EntryInput =
-  BookInput | ChapterInput | CoverInput | StudyInput | RestInput | LessonInput | SessionInput | ReadingPlanInput | CoachAdviceInput;
+  BookInput | ChapterInput | CoverInput | StudyInput | RestInput | LessonInput | SessionInput | ReadingPlanInput | CoachAdviceInput | MoneyMonthInput | MoneyBudgetInput;
 export type Entry = EntryInput & Stored;
 
 export type Chapter = {

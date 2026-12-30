@@ -61,8 +61,24 @@ test("Chrome 1200px・390px で検索・絞り込み・章と教材への遷移"
     });
     await page.goto(url);
     const searchButton = page.getByRole("button", { name: "検索", exact: true });
-    await searchButton.click();
-    assert.ok((await searchButton.boundingBox()).height >= 44);
+    const navButtons = page.locator("header nav button");
+    await searchButton.waitFor();
+    const styles = await navButtons.evaluateAll((buttons) => buttons.map((button) => {
+      const style = getComputedStyle(button);
+      const { width, height } = button.getBoundingClientRect();
+      return { color: style.color, background: style.backgroundColor, border: style.borderStyle, width, height };
+    }));
+    assert.equal(styles.length, 4);
+    for (const style of styles) {
+      assert.equal(style.color, styles[0].color);
+      assert.equal(style.background, "rgba(0, 0, 0, 0)");
+      assert.equal(style.border, "none");
+      assert.ok(style.width >= 44 && style.height >= 44);
+    }
+    await navButtons.first().focus();
+    await page.keyboard.press("Tab");
+    assert.ok(await searchButton.evaluate((button) => button.matches(":focus-visible")));
+    await page.keyboard.press("Enter");
     const input = page.getByRole("searchbox");
     const scope = page.getByLabel("検索範囲");
     const status = page.locator("#search-status");

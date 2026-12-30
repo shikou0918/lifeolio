@@ -3,8 +3,9 @@ import { createBookshelf } from "./bookshelf.js";
 import { element, esc, view } from "./dom.js";
 import { examples } from "./examples.js";
 import { searchIndex, searchLibrary } from "./library.js";
+import { createMoney } from "./money.js";
 import { readingRoadmap } from "./roadmap.js";
-import { createTimer } from "./timer.js";
+import { readManualStudy } from "./manual-study.js";
 import { createStudy } from "./study.js";
 import type { Config, Entry, EntryInput, ViewContext } from "./types.js";
 
@@ -17,23 +18,13 @@ let searchQuery = "";
 let searchBook = "";
 let searchOrigin = "#shelf";
 
-const timer = createTimer({
-  rows: () => rows,
-  async reloadRows() {
-    const seq = ++latest;
-    const list = await api("list");
-    if (seq !== latest) return;
-    rows = list;
-    if (location.hash === "#review" && view.querySelector("#dashboard")) route();
-    timer.render();
-  },
-});
 const context: ViewContext = { rows: () => rows, screen, go, run, save };
-const study = createStudy({ ...context, config: () => config, mode });
+const money = createMoney(context);
+const study = createStudy({ ...context, cloud: () => config.cloud });
 const bookshelf = createBookshelf({
   ...context,
   cards: study.cards,
-  ask: study.ask,
+  cloud: () => config.cloud,
   route,
 });
 
@@ -41,6 +32,7 @@ function route() {
   const [page, encodedId, encodedIndex, focus] = location.hash.slice(1).split("/");
   const id = decodeRoutePart(encodedId);
   const index = encodedIndex === undefined ? undefined : decodeRoutePart(encodedIndex);
+  if (page === "money" && !config.cloud) return money.render();
   if (page === "search") return showSearch();
   if (page === "lesson" && study.open(id)) return focusResult("h1");
   if (page === "roadmap") return screen(readingRoadmap(rows));
@@ -143,7 +135,7 @@ function screen(html: string) {
   study.reset();
   fail("");
   view.innerHTML = html;
-  timer.render();
+  element("#notice").textContent = "";
 }
 function login() {
   screen(`<div class="card"><div class="tag">LEARNING</div><h1>今日の疑問を、明日の理解に。</h1>
@@ -156,7 +148,9 @@ function go(hash: string) {
   else location.hash = hash;
 }
 window.addEventListener("hashchange", () => {
-  if (config?.signed || nav.children.length) route();
+  if (!config?.signed && !nav.children.length) return;
+  if (location.hash === "#money" && !config.cloud) void run(refresh);
+  else route();
 });
 
 async function refresh() {
@@ -165,8 +159,8 @@ async function refresh() {
   if (seq !== latest) return;
   rows = list;
   nav.innerHTML =
-    '<button data-action="home">本棚</button><button class="search-entry" data-action="search">検索</button><button data-action="roadmap">読書計画</button><button data-action="review">振り返り</button><button data-action="ask">＋ 質問</button>' +
-    (config.cloud ? '<button data-action="logout">ログアウト</button>' : "");
+    '<button data-action="home">本棚</button><button data-action="search">検索</button><button data-action="roadmap">読書計画</button><button data-action="review">振り返り</button>' +
+    (config.cloud ? '<button data-action="logout">ログアウト</button>' : '<a class="money-nav" href="#money">お金</a>');
   route();
 }
 async function run(fn: () => void | Promise<void>) {
@@ -186,7 +180,7 @@ async function run(fn: () => void | Promise<void>) {
 document.addEventListener("click", (e) => {
   const button =
     e.target instanceof Element ? e.target.closest("button") : null;
-  if (!button || button.closest("#timer-bar,.book-timer") || (button.form && !button.dataset.action)) return;
+  if (!button || (button.form && !button.dataset.action)) return;
   e.preventDefault();
   run(async () => {
     const { action, open } = button.dataset;
@@ -216,7 +210,6 @@ document.addEventListener("click", (e) => {
       await refresh();
     }
     if (action === "addBook") bookshelf.editor();
-    if (action === "ask") study.ask();
     if (action === "rest") {
       await study.rest(button);
       route();
@@ -227,12 +220,18 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("submit", (event) => {
   const form = event.target;
-  if (!(form instanceof HTMLFormElement) || form.closest("#timer-bar,.book-timer")) return;
+  if (!(form instanceof HTMLFormElement)) return;
   event.preventDefault();
   run(async () => {
     if (form.id === "login") {
       await api("login", Object.fromEntries(new FormData(form)));
       await refresh();
+    } else if (form.id === "manual-study") {
+      await save(form, readManualStudy(form));
+      route();
+      element("#notice").textContent = "学習時間を記録しました。";
+    } else if (form.id === "money-save-month" || form.id === "money-save-budget") {
+      await money.submit(form);
     } else {
       await study.submit(form);
     }
@@ -246,14 +245,6 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
 if (location.hash === "#search") view.innerHTML = '<p role="status">本棚を読み込んでいます…</p>';
 run(async () => {
   config = await api("config");
-  const label = mode();
-  element("#mode").textContent = label;
-  if (config.signed) { await refresh(); if (!config.cloud) timer.enable(); }
+  if (config.signed) await refresh();
   else login();
 });
-function mode() {
-  return (
-    (config.cloud ? "Supabase" : "ローカル試用 ・ この Mac に保存") +
-    (config.ai ? " ｜ AI 接続設定あり" : " ｜ AI 未接続・サンプル教材")
-  );
-}

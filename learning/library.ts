@@ -3,17 +3,36 @@ import { flow } from "./model.js";
 
 // A diagram revision is appended as a lesson event. Keep the original identity
 // and study history while applying the latest valid diagram and its references.
-export function savedLessons(rows: Entry[]) {
+export function savedLessons(rows: Entry[]): Lesson[] {
   const lessons = rows.filter((row) => row.kind === "lesson");
   const revisions = lessons
     .filter((row) => row.revisionOf && flow(row.diagram))
     .sort((a, b) => b.time - a.time || a.id.localeCompare(b.id));
-  return lessons
-    .filter((row) => !row.revisionOf)
+  const originals = lessons.filter((row) => !row.revisionOf);
+  const current = new Map(originals.map((row) => [
+    row.id, revisions.find((r) => r.revisionOf === row.id && r.chapter === row.chapter),
+  ]));
+  const merged = new Map<string, string>();
+  const involved = new Set<string>();
+  for (const revision of revisions) {
+    const { revisionOf, mergedFrom, chapter } = revision;
+    if (!revisionOf || !mergedFrom || !chapter || current.get(revisionOf) !== revision ||
+        involved.has(revisionOf) || involved.has(mergedFrom) || revisionOf === mergedFrom ||
+        !originals.some((row) => row.id === mergedFrom && row.chapter === chapter)) continue;
+    merged.set(revisionOf, mergedFrom);
+    involved.add(revisionOf);
+    involved.add(mergedFrom);
+  }
+  const hidden = new Set(merged.values());
+  return originals
+    .filter((row) => !hidden.has(row.id))
     .map((row) => {
-      const revision = revisions.find(
-        (r) => r.revisionOf === row.id && r.chapter === row.chapter,
-      );
+      const revision = current.get(row.id);
+      const previousId = merged.get(row.id);
+      if (revision && previousId) {
+        const { theme, question, body, quiz, answer, note, diagram } = revision;
+        return { ...row, theme, question, body, quiz, answer, note, diagram, previousIds: [previousId] };
+      }
       return revision
         ? { ...row, diagram: revision.diagram, ...(revision.note === undefined ? {} : { note: revision.note }) }
         : row;
