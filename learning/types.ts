@@ -93,8 +93,8 @@ export type MoneyGoalInput = {
   year: number;
   assetMust: number;
   assetWant: number;
-  cashMust: number;
-  cashWant: number;
+  cashMust?: number;
+  cashWant?: number;
   nisaMonthly: number;
   idecoMonthly: number;
 };

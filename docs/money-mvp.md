@@ -43,9 +43,9 @@
 
 ## 資産と目標
 
-目標と資産のスナップショットも、ローカル版の `POST /save` に保存する。これらの登録はAPIから行う。画面では最新の目標と、確認日が最新の資産を表示する。確認日が同じ場合は新しい保存を表示する。目標額・積立額・残高はすべて整数円。
+目標と資産のスナップショットも、ローカル版の `POST /save` に保存する。画面またはAPIから登録できる。画面では最新の目標と、確認日が最新の資産を表示する。確認日が同じ場合は新しい保存を表示する。目標額・積立額・残高はすべて整数円。
 
-- `money-goal` は共通の `id` と `time` に加え、`year`、総資産の `assetMust` と `assetWant`、現金の `cashMust` と `cashWant`、月の積立額の `nisaMonthly` と `idecoMonthly` を受け取る。
+- `money-goal` は共通の `id` と `time` に加え、`year`、総資産の `assetMust` と `assetWant`、月の積立額の `nisaMonthly` と `idecoMonthly` を受け取る。旧形式の `cashMust` と `cashWant` は引き続き受け付ける。
 - `money-assets` は共通の `id` と `time` に加え、`checkedOn`、`source`、`total`、`cash`、`funds`（投資信託）、`pension`（年金）を受け取る。現金の一部に確認日より古い残高が含まれる場合は、任意の `cashPartialAsOf` にその日付を指定する。
 
 ## 固定費と手取り見込み

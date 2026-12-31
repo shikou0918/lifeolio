@@ -164,6 +164,17 @@ test("カード月次APIと390px画面で予算・訂正・未取得を表示", 
   await cash.getByText("26,000 円", { exact: true }).waitFor();
   await page.reload();
   await cash.getByText("26,000 円", { exact: true }).waitFor();
+  await page.getByText("目標を編集", { exact: true }).click();
+  await page.getByLabel("総資産 WANT（円）").fill("3000000");
+  await page.getByRole("button", { name: "目標を保存" }).click();
+  await page.getByText("目標を保存しました。", { exact: true }).waitFor();
+  await page.getByText("資産残高を編集", { exact: true }).click();
+  await page.getByLabel("総資産（円）", { exact: true }).fill("800000");
+  await page.getByRole("button", { name: "資産残高を保存" }).click();
+  await page.getByText("資産残高を保存しました。", { exact: true }).waitFor();
+  await page.reload();
+  await page.getByText("800,000 円", { exact: true }).waitFor();
+  await page.getByText("300万円", { exact: true }).waitFor();
   await page.getByRole("link", { name: "← 学習の本棚" }).click();
   await page.locator(".shelves").waitFor();
 });

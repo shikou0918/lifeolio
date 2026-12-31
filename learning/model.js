@@ -166,11 +166,13 @@ export function validMoney(e, today = jstDate()) {
       new Set(e.overrides.map((item) => item.month)).size === e.overrides.length;
   }
   if (e.kind === "money-goal") {
-    const amounts = ["assetMust", "assetWant", "cashMust", "cashWant", "nisaMonthly", "idecoMonthly"];
-    return hasOnly(e, ["kind", "id", "time", "year", ...amounts]) &&
+    const amounts = ["assetMust", "assetWant", "nisaMonthly", "idecoMonthly"];
+    return hasOnly(e, ["kind", "id", "time", "year", "cashMust", "cashWant", ...amounts]) &&
       Number.isInteger(e.year) && e.year >= 1900 && e.year <= 9999 &&
       amounts.every((key) => yen(e[key])) &&
-      e.assetMust > 0 && e.cashMust > 0 && e.assetWant >= e.assetMust && e.cashWant >= e.cashMust;
+      e.assetMust > 0 && e.assetWant >= e.assetMust &&
+      ((e.cashMust === undefined && e.cashWant === undefined) ||
+        (yen(e.cashMust) && yen(e.cashWant) && e.cashMust > 0 && e.cashWant >= e.cashMust));
   }
   if (e.kind === "money-assets") {
     const amounts = ["total", "cash", "funds", "pension"];

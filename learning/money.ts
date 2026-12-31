@@ -1,6 +1,6 @@
 import { element, esc } from "./dom.js";
 import { jstDate, validMoney } from "./model.js";
-import type { CardDebit, MoneyCashflowInput, MoneyMonthInput, ViewContext } from "./types.js";
+import type { CardDebit, MoneyAssetInput, MoneyCashflowInput, MoneyGoalInput, MoneyMonthInput, ViewContext } from "./types.js";
 
 const sources = {
   bank: "銀行の引き落とし記録",
@@ -211,6 +211,39 @@ function cashflowPanel(plan: MoneyCashflowInput | undefined) {
   </div>`;
 }
 
+function goalEditor(goal: MoneyGoalInput | undefined, today: string) {
+  return `<details><summary>${goal ? "目標を編集" : "目標を登録"}</summary>
+    <form id="money-save-goal">
+      <label>目標年<input name="year" type="number" min="1900" max="9999" required value="${goal?.year ?? today.slice(0, 4)}"></label>
+      <div class="money-plan-row">
+        <label>総資産 MUST（円）${inputYen("assetMust", goal?.assetMust ?? null, true)}</label>
+        <label>総資産 WANT（円）${inputYen("assetWant", goal?.assetWant ?? null, true)}</label>
+        <label>月のNISA積立（円）${inputYen("nisaMonthly", goal?.nisaMonthly ?? null, true)}</label>
+        <label>月のiDeCo積立（円）${inputYen("idecoMonthly", goal?.idecoMonthly ?? null, true)}</label>
+      </div>
+      <button class="primary">目標を保存</button>
+    </form>
+  </details>`;
+}
+
+function assetEditor(asset: MoneyAssetInput | undefined, today: string) {
+  return `<details><summary>${asset ? "資産残高を編集" : "資産残高を登録"}</summary>
+    <form id="money-save-assets">
+      <div class="money-plan-row">
+        <label>確認日<input name="checkedOn" type="date" required max="${today}" value="${asset?.checkedOn ?? today}"></label>
+        <label>情報源<select name="source">${Object.entries(sources).map(([key, label]) =>
+          `<option value="${key}" ${key === (asset?.source ?? "manual") ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+        <label>総資産（円）${inputYen("total", asset?.total ?? null, true)}</label>
+        <label>現金残高（円）${inputYen("cash", asset?.cash ?? null, true)}</label>
+        <label>投資信託（円）${inputYen("funds", asset?.funds ?? null, true)}</label>
+        <label>年金（円）${inputYen("pension", asset?.pension ?? null, true)}</label>
+      </div>
+      <label>現金の一部が古い場合の残高日<input name="cashPartialAsOf" type="date" value="${asset?.cashPartialAsOf ?? ""}"></label>
+      <button class="primary">資産残高を保存</button>
+    </form>
+  </details>`;
+}
+
 export function createMoney({ rows, screen, save }: ViewContext) {
   let selected = "";
 
@@ -305,21 +338,22 @@ export function createMoney({ rows, screen, save }: ViewContext) {
         <h2 id="money-goal-title">目標${goal ? ` ・ ${goal.year}年` : ""}</h2>
         ${goal ? `<dl class="money-budget money-metrics">
           <div><dt>総資産</dt><dd><strong>${man(goal.assetMust)}万円</strong><small>MUST</small><strong>${man(goal.assetWant)}万円</strong><small>WANT</small></dd></div>
-          <div><dt>現金</dt><dd><strong>${man(goal.cashMust)}万円</strong><small>MUST目安</small><strong>${man(goal.cashWant)}万円</strong><small>WANT</small></dd></div>
           <div><dt>月の積立目標</dt><dd>NISA ${yen(goal.nisaMonthly)}<br>iDeCo ${yen(goal.idecoMonthly)}</dd></div>
         </dl>` : "<p>目標はまだ登録されていません。</p>"}
+        ${goalEditor(goal, today)}
       </section>
       <section class="card" aria-labelledby="money-asset-title">
         <h2 id="money-asset-title">資産</h2>
         ${assets ? `<p class="dash-note"><time datetime="${assets.checkedOn}">${assets.checkedOn}</time> 確認 ・ ${sources[assets.source]}</p>
         <dl class="money-budget money-metrics">
           <div><dt>総資産</dt><dd><strong>${yen(assets.total)}</strong>${goal ? `<small>MUST ${Math.round(assets.total / goal.assetMust * 100)}% ・ WANT ${Math.round(assets.total / goal.assetWant * 100)}%</small>` : ""}</dd></div>
-          <div><dt>現金</dt><dd><strong>${yen(assets.cash)}</strong>${goal ? `<small>MUST目安 ${Math.round(assets.cash / goal.cashMust * 100)}% ・ WANT ${Math.round(assets.cash / goal.cashWant * 100)}%</small>` : ""}</dd></div>
+          <div><dt>現金</dt><dd><strong>${yen(assets.cash)}</strong></dd></div>
           <div><dt>投資信託</dt><dd>${yen(assets.funds)}</dd></div>
           <div><dt>年金</dt><dd>${yen(assets.pension)}</dd></div>
         </dl>
         ${assets.cashPartialAsOf ? `<p class="dash-note">現金の一部は <time datetime="${assets.cashPartialAsOf}">${assets.cashPartialAsOf}</time> 時点の残高です。</p>` : ""}
         ` : "<p>資産の実績はまだ登録されていません。</p>"}
+        ${assetEditor(assets, today)}
       </section>
       <section class="card" aria-labelledby="money-card-title">
         <h2 id="money-card-title">クレカ</h2>
@@ -444,6 +478,30 @@ export function createMoney({ rows, screen, save }: ViewContext) {
   async function submit(form: HTMLFormElement) {
     const fields = new FormData(form);
     const optionalYen = (name: string) => fields.get(name) === "" ? null : Number(fields.get(name));
+    const amount = (name: string) => Number(fields.get(name));
+    if (form.id === "money-save-goal") {
+      const data: MoneyGoalInput = {
+        kind: "money-goal", year: amount("year"),
+        assetMust: amount("assetMust"), assetWant: amount("assetWant"),
+        nisaMonthly: amount("nisaMonthly"), idecoMonthly: amount("idecoMonthly"),
+      };
+      if (!validMoney(data)) throw Error("総資産MUSTは1円以上、WANTはMUST以上で入力してください。");
+      await save(form, data);
+      render("目標を保存しました。");
+      return;
+    }
+    if (form.id === "money-save-assets") {
+      const data: MoneyAssetInput = {
+        kind: "money-assets", checkedOn: String(fields.get("checkedOn")),
+        source: fields.get("source") as MoneyAssetInput["source"],
+        total: amount("total"), cash: amount("cash"), funds: amount("funds"), pension: amount("pension"),
+        cashPartialAsOf: String(fields.get("cashPartialAsOf") || "") || undefined,
+      };
+      if (!validMoney(data)) throw Error("確認日と内訳を確認してください。内訳の合計は総資産以下で入力してください。");
+      await save(form, data);
+      render("資産残高を保存しました。");
+      return;
+    }
     if (form.id === "money-save-budget") {
       const data = { kind: "money-budget" as const, ideal: optionalYen("ideal"), limit: optionalYen("limit") };
       if (!validMoney(data)) throw Error("円単位の整数を入力し、上限額は理想額以上にしてください。");

@@ -230,7 +230,7 @@ document.addEventListener("submit", (event) => {
       await save(form, readManualStudy(form));
       route();
       element("#notice").textContent = "学習時間を記録しました。";
-    } else if (form.id === "money-save-month" || form.id === "money-save-budget" || form.id === "money-save-cashflow") {
+    } else if (form.id.startsWith("money-save-")) {
       await money.submit(form);
     } else {
       await study.submit(form);
