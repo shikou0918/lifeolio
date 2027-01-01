@@ -1,15 +1,6 @@
 export const intervals = [1, 3, 7, 30];
 export const day = (t) => Math.floor((t + 9 * 3600000) / 86400000);
 export const monday = (d) => d - ((d + 3) % 7);
-export const sample = {
-  theme: "DNS キャッシュ",
-  body: "DNS は名前から IP アドレスを調べる仕組みです。再帰リゾルバは、得た答えを有効期限（TTL）まで保存します。有効な答えが残っていれば、ほかのサーバーに問い合わせずに返せます。",
-  diagram: { type: "dns" },
-  quiz: "再帰リゾルバに有効な答えがあると、どんな通信を省けますか？",
-  answer:
-    "ルート、TLD、権威サーバーへの問い合わせを省けます。端末とリゾルバの通信は残ります。",
-  sample: true,
-};
 const str = (s, n) => typeof s === "string" && s.length <= n;
 export function source(s) {
   if (
@@ -155,12 +146,12 @@ export const jstDate = (time = Date.now()) =>
 export function validMoney(e, today = jstDate()) {
   const hasOnly = (value, fields) => Object.keys(value).every((key) => fields.includes(key));
   const yen = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 999999999;
+  const costs = (items) => Array.isArray(items) && items.length <= 12 &&
+    items.every((item) => item && hasOnly(item, ["label", "yen"]) &&
+      str(item.label, 50) && item.label.trim() === item.label && item.label.length > 0 && yen(item.yen)) &&
+    new Set(items.map((item) => item.label.normalize("NFKC").toLowerCase())).size === items.length;
   if (e.kind === "money-cashflow" || e.kind === "money-plan") {
     const month = (value) => typeof value === "string" && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value);
-    const costs = (items) => Array.isArray(items) && items.length <= 12 &&
-      items.every((item) => item && hasOnly(item, ["label", "yen"]) &&
-        str(item.label, 50) && item.label.trim() === item.label && item.label.length > 0 && yen(item.yen)) &&
-      new Set(items.map((item) => item.label.normalize("NFKC").toLowerCase())).size === items.length;
     if (e.kind === "money-plan") {
       return hasOnly(e, ["kind", "id", "time", "year", "fromMonth", "income", "annual", "fixed", "variable", "saving", "reductions"]) &&
         Number.isInteger(e.year) && e.year >= 1900 && e.year <= 9999 &&
@@ -176,10 +167,18 @@ export function validMoney(e, today = jstDate()) {
       new Set(e.overrides.map((item) => item.month)).size === e.overrides.length;
   }
   if (e.kind === "money-goal") {
-    const amounts = ["assetMust", "assetWant", "nisaMonthly", "idecoMonthly"];
-    return hasOnly(e, ["kind", "id", "time", "year", "cashMust", "cashWant", ...amounts]) &&
+    const amounts = ["assetMust", "assetWant"];
+    const legacyContributions = e.nisaMonthly !== undefined || e.idecoMonthly !== undefined;
+    const validContributions = Object.hasOwn(e, "contributions")
+      ? costs(e.contributions) && !legacyContributions
+      : legacyContributions
+        ? yen(e.nisaMonthly) && yen(e.idecoMonthly)
+        : true;
+    return hasOnly(e, ["kind", "id", "time", "year", "cashMust", "cashWant", ...amounts,
+      "contributions", "nisaMonthly", "idecoMonthly"]) &&
       Number.isInteger(e.year) && e.year >= 1900 && e.year <= 9999 &&
       amounts.every((key) => yen(e[key])) &&
+      validContributions &&
       e.assetMust > 0 && e.assetWant >= e.assetMust &&
       ((e.cashMust === undefined && e.cashWant === undefined) ||
         (yen(e.cashMust) && yen(e.cashWant) && e.cashMust > 0 && e.cashWant >= e.cashMust));
@@ -224,6 +223,7 @@ export function valid(e) {
   if (e.kind === "book" && e.cover !== undefined && !coverOK(e.cover))
     return false;
   if (e.kind === "book") return str(e.title, 150) && !!e.title.trim();
+  if (e.kind === "book-title") return str(e.parent, 36) && str(e.title, 150) && !!e.title.trim();
   if (["chapter", "revision"].includes(e.kind))
     return (
       str(e.parent, 36) &&

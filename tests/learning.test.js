@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import {
   day,
   dashboard,
-  sample,
   cumulativeStudy,
   monday,
   summary,
@@ -14,6 +13,14 @@ import {
   due,
   valid,
 } from "../learning/model.js";
+const sample = {
+  theme: "DNS キャッシュ",
+  body: "DNS は名前から IP アドレスを調べる仕組みです。再帰リゾルバは、得た答えを有効期限（TTL）まで保存します。有効な答えが残っていれば、ほかのサーバーに問い合わせずに返せます。",
+  diagram: { type: "dns" },
+  quiz: "再帰リゾルバに有効な答えがあると、どんな通信を省けますか？",
+  answer: "ルート、TLD、権威サーバーへの問い合わせを省けます。端末とリゾルバの通信は残ります。",
+  sample: true,
+};
 import { dailyReadingProgress, savedLessons } from "../dist/learning/library.js";
 import { PGlite } from "@electric-sql/pglite";
 import { readFile } from "node:fs/promises";
@@ -280,6 +287,15 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
     return p;
   }
   const p = await openHome(1200);
+  assert.equal(await p.locator(".shelves .volume").count(), 0);
+  await p.click("[data-show-examples]");
+  assert.equal(await p.locator(".shelves .volume").count(), 3);
+  await p.click("[data-show-examples]");
+  assert.equal(await p.locator(".shelves .volume").count(), 0);
+  await p.click("[data-action=search]");
+  assert.equal(await p.locator("#library-search select option").count(), 1);
+  await p.click("#search-back");
+  await p.waitForSelector(".shelves");
   await p.click("[data-action=review]");
   await p.waitForSelector("#dashboard");
   assert.deepEqual(await p.locator(".dash-total").allTextContents(), ["— 回", "— 分"]);
@@ -405,6 +421,7 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
   await mobile.click('[data-layout="spines"]');
   await mobile.reload();
   await mobile.waitForSelector(".shelves.spines");
+  await mobile.click("[data-show-examples]");
   await mobile.click(".volume");
   await mobile.click("aside a:nth-of-type(2)");
   await mobile.getByText("この章のポイント").waitFor();
@@ -437,7 +454,16 @@ test("L01–08 Chrome: DNS 保存→再読込→回答→別端末→振り返�
   await mobile.fill("[name=points]", "修正した要点");
   await mobile.click("#editor button.primary");
   await mobile.getByText("修正した要点").waitFor();
+  await mobile.getByText("書籍情報を編集", { exact: true }).click();
+  await mobile.locator("#bookTitleEdit [name=title]").fill("名前を変更した本");
+  await mobile.getByRole("button", { name: "書名を保存" }).click();
+  await mobile.getByRole("heading", { name: "名前を変更した本", exact: true }).waitFor();
+  await mobile.getByText("修正した要点").waitFor();
+  const bookEvents = await (await p.request.post(url + "/list", { data: {} })).json();
+  assert.equal(bookEvents.filter(row => row.kind === "book-title").length, 1);
+  assert.equal(bookEvents.filter(row => row.kind === "book").length, 1);
   await mobile.reload();
+  await mobile.getByRole("heading", { name: "名前を変更した本", exact: true }).waitFor();
   await mobile.getByText("修正した要点").waitFor();
   const stored = await (await p.request.post(url + "/list", { data: {} })).json();
   const chapter = stored.find((row) => row.kind === "chapter" && row.title === "通信の基礎");

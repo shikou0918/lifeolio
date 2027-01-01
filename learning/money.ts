@@ -1,4 +1,4 @@
-import { element, esc } from "./dom.js";
+import { element, esc, view } from "./dom.js";
 import { jstDate, validMoney } from "./model.js";
 import type { MoneyPlanInput, CardDebit, MoneyAssetInput, MoneyCashflowInput, MoneyGoalInput, MoneyMonthInput, ViewContext } from "./types.js";
 
@@ -195,6 +195,15 @@ function planItemFields(key: string, legend: string, items: { label: string; yen
   </fieldset>`;
 }
 
+function goalContributions(goal: MoneyGoalInput) {
+  if (goal.contributions) return goal.contributions;
+  if (goal.nisaMonthly === undefined || goal.idecoMonthly === undefined) return [];
+  return [
+    { label: "NISA", yen: goal.nisaMonthly },
+    { label: "iDeCo", yen: goal.idecoMonthly },
+  ];
+}
+
 function moneyPlanEditor(plan: MoneyPlanInput | undefined, cashflow: MoneyCashflowInput | undefined) {
   const currentMonth = jstDate().slice(0, 7);
   const from = cashflow?.income.from ?? `${plan?.year ?? currentMonth.slice(0,4)}-${String(plan?.fromMonth ?? Number(currentMonth.slice(5,7))).padStart(2,"0")}`;
@@ -224,9 +233,8 @@ function goalEditor(goal: MoneyGoalInput | undefined, today: string) {
       <div class="money-plan-row">
         <label>総資産 MUST（円）${inputYen("assetMust", goal?.assetMust ?? null, true)}</label>
         <label>総資産 WANT（円）${inputYen("assetWant", goal?.assetWant ?? null, true)}</label>
-        <label>月のNISA積立（円）${inputYen("nisaMonthly", goal?.nisaMonthly ?? null, true)}</label>
-        <label>月のiDeCo積立（円）${inputYen("idecoMonthly", goal?.idecoMonthly ?? null, true)}</label>
       </div>
+      ${planItemFields("contributions", "月の積立目標", goal ? goalContributions(goal) : [])}
       <button class="primary">目標を保存</button>
     </form>
   </details>`;
@@ -543,7 +551,9 @@ export function createMoney({ rows, screen, save }: ViewContext) {
         <h2 id="money-goal-title">目標${goal ? ` ・ ${goal.year}年` : ""}</h2>
         ${goal ? `<dl class="money-budget money-metrics">
           <div><dt>総資産</dt><dd><strong>${man(goal.assetMust)}万円</strong><small>MUST</small><strong>${man(goal.assetWant)}万円</strong><small>WANT</small></dd></div>
-          <div><dt>月の積立目標</dt><dd>NISA ${yen(goal.nisaMonthly)}<br>iDeCo ${yen(goal.idecoMonthly)}</dd></div>
+          <div><dt>月の積立目標</dt><dd>${goalContributions(goal).length
+            ? goalContributions(goal).map(item => `${esc(item.label)} ${yen(item.yen)}`).join("<br>")
+            : "未設定"}</dd></div>
         </dl>` : "<p>目標はまだ登録されていません。</p>"}
         ${goalEditor(goal, today)}
       </section>
@@ -680,27 +690,28 @@ export function createMoney({ rows, screen, save }: ViewContext) {
       element<HTMLButtonElement>("[data-money-add]").disabled = fields.children.length >= 30;
     };
     element<HTMLButtonElement>("[data-money-add]").disabled = (snapshot?.cards.length ?? 0) >= 30;
-    const planForm = element<HTMLFormElement>("#money-save-plan");
-    planForm.onclick = event => {
-      if (!(event.target instanceof Element)) return;
-      const button = event.target.closest<HTMLButtonElement>("button[data-plan-add], button[data-plan-remove]");
-      if (!button) return;
-      event.stopPropagation();
-      const fieldset = button.closest("fieldset");
-      const rows = fieldset?.querySelector(".money-plan-rows");
-      if (!fieldset || !rows) return;
-      if (button.hasAttribute("data-plan-remove")) {
-        const row = button.closest("[data-plan-row]");
-        const next = row?.nextElementSibling ?? row?.previousElementSibling;
-        row?.remove();
-        (next?.querySelector<HTMLInputElement>("input") ?? fieldset.querySelector<HTMLButtonElement>("[data-plan-add]")!).focus();
-      } else if (rows.children.length < 12) {
-        rows.insertAdjacentHTML("beforeend", planItemRow(button.dataset.planAdd!, rows.children.length));
-        rows.lastElementChild?.querySelector<HTMLInputElement>("input")?.focus();
-      }
-      const addButton = fieldset.querySelector<HTMLButtonElement>("[data-plan-add]");
-      if (addButton) addButton.disabled = rows.children.length >= 12;
-    };
+    for (const editableForm of view.querySelectorAll<HTMLFormElement>("#money-save-plan, #money-save-goal")) {
+      editableForm.onclick = event => {
+        if (!(event.target instanceof Element)) return;
+        const button = event.target.closest<HTMLButtonElement>("button[data-plan-add], button[data-plan-remove]");
+        if (!button) return;
+        event.stopPropagation();
+        const fieldset = button.closest("fieldset");
+        const rows = fieldset?.querySelector(".money-plan-rows");
+        if (!fieldset || !rows) return;
+        if (button.hasAttribute("data-plan-remove")) {
+          const row = button.closest("[data-plan-row]");
+          const next = row?.nextElementSibling ?? row?.previousElementSibling;
+          row?.remove();
+          (next?.querySelector<HTMLInputElement>("input") ?? fieldset.querySelector<HTMLButtonElement>("[data-plan-add]")!).focus();
+        } else if (rows.children.length < 12) {
+          rows.insertAdjacentHTML("beforeend", planItemRow(button.dataset.planAdd!, rows.children.length));
+          rows.lastElementChild?.querySelector<HTMLInputElement>("input")?.focus();
+        }
+        const addButton = fieldset.querySelector<HTMLButtonElement>("[data-plan-add]");
+        if (addButton) addButton.disabled = rows.children.length >= 12;
+      };
+    }
   }
 
   async function submit(form: HTMLFormElement) {
@@ -708,12 +719,20 @@ export function createMoney({ rows, screen, save }: ViewContext) {
     const optionalYen = (name: string) => fields.get(name) === "" ? null : Number(fields.get(name));
     const amount = (name: string) => Number(fields.get(name));
     if (form.id === "money-save-goal") {
+      const contributionLabels = fields.getAll("contributions-label");
+      const contributionAmounts = fields.getAll("contributions-yen");
+      const contributions = contributionLabels.flatMap((raw, index) => {
+        const label = String(raw).trim();
+        const value = contributionAmounts[index];
+        if (!label && value === "") return [];
+        return [{ label, yen: value === "" ? NaN : Number(value) }];
+      });
       const data: MoneyGoalInput = {
         kind: "money-goal", year: amount("year"),
         assetMust: amount("assetMust"), assetWant: amount("assetWant"),
-        nisaMonthly: amount("nisaMonthly"), idecoMonthly: amount("idecoMonthly"),
+        contributions,
       };
-      if (!validMoney(data)) throw Error("総資産MUSTは1円以上、WANTはMUST以上で入力してください。");
+      if (!validMoney(data)) throw Error("総資産MUSTは1円以上、WANTはMUST以上で入力してください。積立目標は項目名と整数円で入力してください。");
       await save(form, data);
       render("目標を保存しました。");
       return;

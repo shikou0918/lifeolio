@@ -31,6 +31,7 @@ test("本棚の紙色を各画面で共有し、システムのダークモー�
     await checkScreen(".shelves");
     const wood = await page.locator(".shelves").evaluate((el) => getComputedStyle(el).backgroundImage);
     assert.match(wood, /repeating-linear-gradient/);
+    await page.click("[data-show-examples]");
     await page.locator(".volume").first().click();
     await checkScreen(".reader");
     await page.locator("[data-action=review]").click();

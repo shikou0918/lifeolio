@@ -1,6 +1,7 @@
 type Stored = { id: string; time: number };
 
 type BookInput = { kind: "book"; title: string; cover?: string };
+type BookTitleInput = { kind: "book-title"; parent: string; title: string };
 type ChapterInput = ({ kind: "chapter" } | { kind: "revision" }) & {
   parent: string;
   title: string;
@@ -96,8 +97,10 @@ export type MoneyGoalInput = {
   assetWant: number;
   cashMust?: number;
   cashWant?: number;
-  nisaMonthly: number;
-  idecoMonthly: number;
+  contributions?: { label: string; yen: number }[];
+  /** Legacy fields remain readable for events saved before contribution labels were editable. */
+  nisaMonthly?: number;
+  idecoMonthly?: number;
 };
 export type MoneyAssetInput = {
   kind: "money-assets";
@@ -129,7 +132,7 @@ export type MoneyCashflowInput = {
   overrides: { month: string; yen: number }[];
 };
 export type EntryInput =
-  BookInput | ChapterInput | CoverInput | StudyInput | RestInput | LessonInput | SessionInput | ReadingPlanInput | CoachAdviceInput | MoneyMonthInput | MoneyBudgetInput | MoneyGoalInput | MoneyAssetInput | MoneyCashflowInput | MoneyPlanInput;
+  BookInput | BookTitleInput | ChapterInput | CoverInput | StudyInput | RestInput | LessonInput | SessionInput | ReadingPlanInput | CoachAdviceInput | MoneyMonthInput | MoneyBudgetInput | MoneyGoalInput | MoneyAssetInput | MoneyCashflowInput | MoneyPlanInput;
 export type Entry = EntryInput & Stored;
 
 export type Chapter = {

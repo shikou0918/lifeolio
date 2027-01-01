@@ -1,7 +1,6 @@
 import { api, saveEntry } from "./api.js";
 import { createBookshelf } from "./bookshelf.js";
 import { element, esc, view } from "./dom.js";
-import { examples } from "./examples.js";
 import { searchIndex, searchLibrary } from "./library.js";
 import { createMoney } from "./money.js";
 import { readingRoadmap } from "./roadmap.js";
@@ -74,13 +73,13 @@ function startSearch() {
 }
 
 function showSearch() {
-  const index = searchIndex(rows, examples);
+  const index = searchIndex(rows);
   if (!index.books.some((book) => book.id === searchBook)) searchBook = "";
   screen(`<section class="card library-search">
     <a id="search-back" href="${esc(searchOrigin)}">← 戻る</a>
     <h1>本棚を検索</h1>
     <form id="library-search" role="search">
-      <label>キーワード<input type="search" maxlength="200" placeholder="例：DNS キャッシュ" autocomplete="off"></label>
+      <label>キーワード<input type="search" maxlength="200" placeholder="例：章のタイトルや覚えている言葉" autocomplete="off"></label>
       <label>検索範囲<select><option value="">すべての本・教材</option>${index.books.map((book) =>
         `<option value="${esc(book.id)}">${esc(book.title)}</option>`).join("")}</select></label>
     </form>

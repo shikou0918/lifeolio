@@ -22,6 +22,11 @@ test("月次記録の金額・対象期間・確定状況と予算の境界", ()
   assert.ok(!validMoney({ ...month, accountNumber: "fixture" }, today));
   assert.ok(!validMoney({ kind: "money-budget", ideal: 100, limit: 50 }, today));
   assert.ok(validMoney({ kind: "money-budget", ideal: null, limit: 50 }, today));
+  const goal = { kind: "money-goal", year: 2031, assetMust: 100000, assetWant: 200000 };
+  assert.ok(validMoney({ ...goal, contributions: [] }, today));
+  assert.ok(validMoney({ ...goal, contributions: [{ label: "家の積立", yen: 3000 }] }, today));
+  assert.ok(validMoney({ ...goal, nisaMonthly: 3000, idecoMonthly: 2000 }, today));
+  assert.ok(!validMoney({ ...goal, contributions: [{ label: "", yen: 3000 }] }, today));
 });
 
 test("家計配分は未登録項目と収入ゼロの状態から始められる", () => {
@@ -259,8 +264,20 @@ test("カード月次APIと390px画面で予算・訂正・未取得を表示", 
   await page.locator(".money-cashflow").getByText("53,000 円", { exact: true }).waitFor();
   await page.getByText("目標を編集", { exact: true }).click();
   await page.getByLabel("総資産 WANT（円）").fill("3000000");
+  await page.locator('#money-save-goal [name="contributions-label"]').first().fill("合成積立A");
+  await page.locator('#money-save-goal [name="contributions-yen"]').first().fill("7000");
+  await page.locator('#money-save-goal [data-plan-add="contributions"]').click();
+  await page.locator('#money-save-goal [name="contributions-label"]').nth(2).fill("合成積立B");
+  await page.locator('#money-save-goal [name="contributions-yen"]').nth(2).fill("4000");
   await page.getByRole("button", { name: "目標を保存" }).click();
   await page.getByText("目標を保存しました。", { exact: true }).waitFor();
+  const goalPanel = page.locator('[aria-labelledby="money-goal-title"]');
+  await goalPanel.locator("dd").nth(1).getByText("合成積立A 7,000 円", { exact: false }).waitFor();
+  await goalPanel.locator("dd").nth(1).getByText("合成積立B 4,000 円", { exact: false }).waitFor();
+  const goalHistory = (await (await send("/list", {})).json()).filter(row => row.kind === "money-goal");
+  assert.ok(goalHistory.some(row => row.nisaMonthly === 5000 && row.idecoMonthly === 3000));
+  assert.deepEqual(goalHistory.find(row => Array.isArray(row.contributions))?.contributions,
+    [{label:"合成積立A",yen:7000},{label:"iDeCo",yen:3000},{label:"合成積立B",yen:4000}]);
   await page.getByText("資産残高を編集", { exact: true }).click();
   await page.getByLabel("総資産（円）", { exact: true }).fill("800000");
   await page.getByRole("button", { name: "資産残高を保存" }).click();

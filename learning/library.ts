@@ -51,6 +51,10 @@ export function library(rows: Entry[]): Book[] {
     .filter((x) => x.kind === "book")
     .map((b) => ({
       ...b,
+      title: ordered.findLast(
+        (x): x is Extract<Entry, { kind: "book-title" }> =>
+          x.kind === "book-title" && x.parent === b.id,
+      )?.title ?? b.title,
       cover:
         ordered.findLast(
           (x): x is Extract<Entry, { kind: "cover" }> =>

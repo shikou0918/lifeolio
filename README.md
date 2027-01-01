@@ -77,7 +77,7 @@ lifeolio/
 │   ├── library.ts           # 保存データから本棚と読書進捗を組み立てる
 │   ├── dom.ts               # DOM 操作と HTML のエスケープ
 │   ├── types.ts             # 書籍・教材・保存データの型
-│   ├── examples.js          # 本棚と章のサンプル
+│   ├── examples.js          # 本棚が空のとき任意で表示できるサンプル
 │   ├── model.js             # 入力検証、復習日、週次集計
 │   ├── style.css            # 学習画面のスタイル
 │   ├── manifest.webmanifest # PWA の表示設定

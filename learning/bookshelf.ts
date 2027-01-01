@@ -29,16 +29,18 @@ export function createBookshelf({
   route,
 }: BookshelfContext) {
   let chapterScrollHash: string | null = null;
+  let showExamples = false;
   function shelf() {
     const books = library(rows());
-    const list: Book[] = books.length ? books : examples;
+    const list: Book[] = books.length ? books : showExamples ? examples : [];
     const loose = savedLessons(rows()).filter(
       (x) => !x.book.trim() && !x.chapter,
     );
     screen(`<div class="shelf-head"><div><div class="tag">MY LIBRARY</div><h1>読んでいる本</h1></div><button class="primary" data-action="addBook">＋ 本を追加</button></div>
  <p class="roadmap-shortcut"><a href="#roadmap">📚 今後読む本・読了目安 →</a></p>
- <div class="shelf-tools"><small>${books.length ? "全" : "サンプル "}${list.length}冊</small>
+ <div class="shelf-tools"><small>${books.length ? "全" : showExamples ? "サンプル " : "登録済み "}${list.length}冊</small>
  <div role="group" aria-label="本の並べ方"><button data-layout="covers">表紙</button><button data-layout="spines">背表紙</button></div></div>
+ ${books.length ? "" : `<div class="card shelf-empty"><p>${showExamples ? "サンプル本を表示しています。" : "登録した本はまだありません。"}</p><button type="button" data-show-examples>${showExamples ? "サンプルを隠す" : "サンプル本を見る"}</button></div>`}
  <div class="shelves">${list
    .map((b, i) => {
      const rate = readingProgress(b.chapters);
@@ -51,6 +53,11 @@ export function createBookshelf({
    })
    .join("")}</div>
  ${loose.length ? '<h2>書名のない教材</h2><div id="cards">' + cards(loose) + "</div>" : ""}`);
+    const examplesButton = view.querySelector<HTMLButtonElement>("[data-show-examples]");
+    if (examplesButton) examplesButton.onclick = () => {
+      showExamples = !showExamples;
+      shelf();
+    };
     const layout = (value: string) => {
       element(".shelves").classList.toggle("spines", value === "spines");
       for (const button of view.querySelectorAll<HTMLButtonElement>(
@@ -107,7 +114,9 @@ export function createBookshelf({
    .join("")}</details>`
      : ""
  }
- ${!demo && !book.derived ? `<details><summary>書籍情報を編集</summary><form id="coverEdit"><h2>表紙</h2>${coverPicker}<div class="row"><button class="primary">表紙を保存</button>${book.cover ? '<button value="reset">標準の装丁に戻す</button>' : ""}</div></form></details>` : ""}
+ ${!demo && !book.derived ? `<details><summary>書籍情報を編集</summary>
+ <form id="bookTitleEdit"><label>書名<input required name="title" maxlength="150" value="${esc(book.title)}"></label><button class="primary">書名を保存</button></form>
+ <form id="coverEdit"><h2>表紙</h2>${coverPicker}<div class="row"><button class="primary">表紙を保存</button>${book.cover ? '<button value="reset">標準の装丁に戻す</button>' : ""}</div></form></details>` : ""}
  <div class="reader"><aside><h2>目次</h2>${chapters
    .map((c, i) => {
      const { label, title } = chapterHeading(c, i);
@@ -164,6 +173,17 @@ export function createBookshelf({
         });
       };
     }
+    const bookTitleEdit = view.querySelector<HTMLFormElement>("#bookTitleEdit");
+    if (bookTitleEdit) bookTitleEdit.onsubmit = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      run(async () => {
+        const title = formText(bookTitleEdit, "title").trim();
+        if (!title) throw Error("書名を入力してください。");
+        await save(bookTitleEdit, { kind: "book-title", parent: book.id, title });
+        go("book/" + book.id);
+      });
+    };
     const addChapter = view.querySelector<HTMLButtonElement>("#addChapter");
     if (addChapter) addChapter.onclick = () => editor(book);
     for (const button of view.querySelectorAll<HTMLButtonElement>(
