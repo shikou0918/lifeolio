@@ -76,13 +76,40 @@ test("カード月次APIと390px画面で予算・訂正・未取得を表示", 
   };
   assert.equal((await send("/save", cashflow)).status, 200);
   assert.equal((await send("/save", { ...cashflow, overrides: [cashflow.overrides[0], cashflow.overrides[0]] })).status, 400);
+  const annualPlan = {
+    id: crypto.randomUUID(), time: Date.now(), kind: "money-plan", year: 2031,
+    fromMonth: 3, income: 100000,
+    annual: [{ label: "合成の買い物費", yen: 105000 }, { label: "合成の趣味費", yen: 150000 }],
+    fixed: [{ label: "合成の固定費", yen: 20000 }],
+    variable: [{ label: "合成の生活費", yen: 5000 }],
+    saving: [{ label: "合成の積立", yen: 10000 }], reductions: [],
+  };
+  assert.equal((await send("/save", annualPlan)).status, 200);
   const browser = await chromium.launch({ channel: "chrome" });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
   await page.goto(url);
   await page.getByRole("link", { name: "お金", exact: true }).click();
   await page.getByText("25,000 円", { exact: true }).first().waitFor();
-  assert.equal(await page.locator(".money-dashboard > section").count(), 4);
+  await page.getByRole("heading", { name: "2031年の特別費予算" }).waitFor();
+  const special = page.locator(".plan-grid");
+  await special.getByText("家計全体の年間支出とは別", { exact: false }).waitFor();
+  const specialRows = special.locator(".plan-line");
+  assert.deepEqual(await specialRows.nth(1).locator("b, span:last-child").allTextContents(), ["105,000円", "9,000円"]);
+  assert.deepEqual(await specialRows.nth(2).locator("b, span:last-child").allTextContents(), ["150,000円", "13,000円"]);
+  assert.deepEqual(await specialRows.nth(3).locator("b").allTextContents(), ["255,000円", "22,000円"]);
+  const allocationLabels = await special.locator("details.allocation summary").allTextContents();
+  assert.ok(allocationLabels.some(text => text.includes("生活費（変動費）") && text.includes("5,000 円")));
+  assert.ok(allocationLabels.some(text => text.includes("特別費の積立") && text.includes("22,000 円")));
+  assert.ok(allocationLabels.some(text => text.includes("貯蓄・投資") && text.includes("10,000 円")));
+  const allocationParts = special.locator(".plan-strip rect");
+  assert.deepEqual(await allocationParts.evaluateAll(items => items.map(item => Number(item.getAttribute("width")))),
+    [20, 5, 22, 10, 43]);
+  assert.equal(await allocationParts.evaluateAll(items => new Set(items.map(item => getComputedStyle(item).fill)).size),5);
+  await special.getByText("クレカ予算を設定", { exact: true }).click();
+  await special.getByText("カードの支払い枠です。", { exact: false }).waitFor();
+  await special.getByText("クレカ予算を設定", { exact: true }).click();
+  assert.equal(await page.locator(".money-view > .money-dashboard > section").count(), 4);
   await page.getByRole("heading", { name: "目標 ・ 2031年" }).waitFor();
   await page.getByText("750,000 円", { exact: true }).waitFor();
   await page.getByText("MUST 75%", { exact: false }).waitFor();
@@ -128,11 +155,14 @@ test("カード月次APIと390px画面で予算・訂正・未取得を表示", 
   await chart.locator("#money-chart-detail").getByText("12,500 円", { exact: true }).waitFor();
   assert.equal(await previous.getAttribute("aria-pressed"), "true");
   assert.equal(await page.locator(".money-legend").getByText("合成カードA", { exact: true }).count(), 1);
-  await page.getByText("予算を編集", { exact: true }).click();
+  await page.getByText("クレカ予算を設定", { exact: true }).click();
   await page.getByLabel("理想額（円）").fill("20000");
   await page.getByLabel("上限額（円）").fill("30000");
   await page.getByRole("button", { name: "予算を保存" }).click();
-  await page.getByText("5,000 円超過", { exact: false }).waitFor();
+  await page.getByText("予算を保存しました。", { exact: true }).waitFor();
+  const savedBudgets = (await (await send("/list", {})).json()).filter(row => row.kind === "money-budget");
+  assert.equal(savedBudgets.at(-1).ideal, 20000);
+  assert.equal(savedBudgets.at(-1).limit, 30000);
   assert.equal(await chart.locator(".money-marker").count(), 2);
   const marker = chart.locator(".money-marker-limit");
   assert.equal(await marker.getAttribute("y1"), await marker.getAttribute("y2"));
@@ -143,27 +173,25 @@ test("カード月次APIと390px画面で予算・訂正・未取得を表示", 
   assert.match(await recent.getAttribute("aria-label"), /19,000 円/);
   assert.equal((await (await send("/list", {})).json()).filter((row) => row.kind === "money-month").length, 4);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  const forecast = page.locator(".money-scenarios");
-  const cash = forecast.getByRole("row", { name: /^現金貯蓄/ });
-  assert.deepEqual(await cash.getByRole("cell").allTextContents(), ["25,000 円", "15,000 円"]);
-  const variable = forecast.getByRole("row", { name: /^月のクレカ変動費/ });
-  assert.deepEqual(await variable.getByRole("cell").allTextContents(), ["10,000 円", "20,000 円"]);
+  assert.equal(await page.getByRole("heading", { name: "クレカ予算と実績" }).count(), 0);
+  assert.equal(await page.locator(".money-scenarios").count(), 0);
+  assert.equal(await page.locator(".plan-grid #money-save-budget").count(), 1);
   await page.getByText("固定費・手取り見込みを編集", { exact: true }).click();
   await page.locator('#money-save-cashflow [name="bank-yen"]').first().fill("6000");
   await page.getByRole("button", { name: "固定費・手取り見込みを保存" }).click();
   await page.getByText("固定費・手取り見込みを保存しました。", { exact: true }).waitFor();
-  assert.deepEqual(await cash.getByRole("cell").allTextContents(), ["24,000 円", "14,000 円"]);
-  await page.getByText("予算を編集", { exact: true }).click();
+  await page.locator(".money-cashflow").getByText("6,000 円", { exact: true }).first().waitFor();
+  await page.getByText("クレカ予算を編集", { exact: true }).click();
   await page.getByLabel("理想額（円）").fill("21000");
   await page.getByRole("button", { name: "予算を保存" }).click();
   await page.getByText("予算を保存しました。", { exact: true }).waitFor();
-  assert.deepEqual(await cash.getByRole("cell").allTextContents(), ["23,000 円", "14,000 円"]);
+  assert.equal(await page.locator(".money-scenarios").count(), 0);
   await page.getByText("固定費・手取り見込みを編集", { exact: true }).click();
   await page.getByLabel("通勤手当の仮額（円）").fill("3000");
   await page.getByRole("button", { name: "固定費・手取り見込みを保存" }).click();
-  await cash.getByText("26,000 円", { exact: true }).waitFor();
+  await page.locator(".money-cashflow").getByText("53,000 円", { exact: true }).waitFor();
   await page.reload();
-  await cash.getByText("26,000 円", { exact: true }).waitFor();
+  await page.locator(".money-cashflow").getByText("53,000 円", { exact: true }).waitFor();
   await page.getByText("目標を編集", { exact: true }).click();
   await page.getByLabel("総資産 WANT（円）").fill("3000000");
   await page.getByRole("button", { name: "目標を保存" }).click();
@@ -175,6 +203,34 @@ test("カード月次APIと390px画面で予算・訂正・未取得を表示", 
   await page.reload();
   await page.getByText("800,000 円", { exact: true }).waitFor();
   await page.getByText("300万円", { exact: true }).waitFor();
+  await page.setViewportSize({width:1200,height:900});
+  assert.equal(await page.locator(".money-dashboard").evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length),2);
+  assert.equal(await page.locator(".plan-grid").evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length),2);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.setViewportSize({width:390,height:844});
   await page.getByRole("link", { name: "← 学習の本棚" }).click();
   await page.locator(".shelves").waitFor();
+});
+
+test("年間特別費が未登録でも家計配分内でクレカ予算を編集できる", async t => {
+  const server = spawn(process.execPath, ["dist/server.js"], {env:{PATH:process.env.PATH,PORT:"0",TEST_DB:":memory:"}});
+  t.after(()=>server.kill());
+  const [line] = await once(server.stdout,"data");
+  const url = line.toString().trim().split(" ").at(-1);
+  const browser = await chromium.launch({channel:"chrome"});
+  t.after(()=>browser.close());
+  const page = await browser.newPage({viewport:{width:390,height:844},serviceWorkers:"block"});
+  await page.goto(url);
+  await page.getByRole("link",{name:"お金",exact:true}).click();
+  await page.getByRole("heading",{name:"毎月の家計配分"}).waitFor();
+  assert.equal(await page.locator(".plan-grid").count(),0);
+  assert.equal(await page.locator(".money-view > .money-dashboard > section").count(),4);
+  const household = page.locator('[aria-labelledby="money-budget-title"]');
+  await household.getByText("クレカ予算を設定",{exact:true}).click();
+  await household.getByLabel("理想額（円）").fill("20000");
+  await household.getByLabel("上限額（円）").fill("30000");
+  await household.getByRole("button",{name:"予算を保存"}).click();
+  await page.getByText("予算を保存しました。",{exact:true}).waitFor();
+  assert.equal(await household.getByText("クレカ予算を編集",{exact:true}).count(),1);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 });

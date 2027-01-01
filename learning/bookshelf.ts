@@ -93,7 +93,7 @@ export function createBookshelf({
     const demo = examples.some((example) => example === book);
     const base = "#book/" + esc(book.id);
     screen(`<a class="back" href="#shelf">← 本棚</a><h1>${esc(book.title)}</h1>
- ${!cloud() && !demo && !book.derived ? manualStudyForm(rows(), book.id) : ""}
+ ${!cloud() && !demo && !book.derived ? `<div data-book-timer hidden><button type="button" data-timer-action="start" data-book-id="${esc(book.id)}">▶ この本で学習開始</button></div>${manualStudyForm(rows(), book.id)}` : ""}
  ${
    progressNotes.length
      ? `<details ${requestedProgress ? "open" : ""}><summary>読書進捗${rate === undefined ? "" : ` ${rate}%`}</summary>

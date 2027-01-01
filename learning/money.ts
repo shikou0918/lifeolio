@@ -1,6 +1,6 @@
 import { element, esc } from "./dom.js";
 import { jstDate, validMoney } from "./model.js";
-import type { CardDebit, MoneyAssetInput, MoneyCashflowInput, MoneyGoalInput, MoneyMonthInput, ViewContext } from "./types.js";
+import type { MoneyPlanInput, CardDebit, MoneyAssetInput, MoneyCashflowInput, MoneyGoalInput, MoneyMonthInput, ViewContext } from "./types.js";
 
 const sources = {
   bank: "銀行の引き落とし記録",
@@ -125,38 +125,6 @@ const monthLabel = (month: string) => month.replace("-", "年") + "月";
 
 const takeHome = (income: MoneyCashflowInput["income"]) => income.yen + (income.commuteYen ?? 0);
 
-function budgetForecast(
-  plan: MoneyCashflowInput | undefined,
-  budget: { ideal: number | null; limit: number | null } | undefined,
-  latest: MoneyMonthInput | undefined,
-) {
-  const bankTotal = total(plan?.bank ?? []);
-  const cardTotal = total(plan?.card ?? []);
-  const actual = latest ? total(latest.cards) : null;
-  const targets = [budget?.ideal, budget?.limit];
-  const signedYen = (amount: number) => `${amount < 0 ? "−" : ""}${yen(Math.abs(amount))}`;
-  const cells = (format: (target: number) => string, missing = "—") => targets
-    .map((target) => `<td>${target == null ? missing : format(target)}</td>`).join("");
-  const difference = (target: number) => {
-    if (actual === null) return "—";
-    if (actual === target) return "差なし";
-    return `${yen(Math.abs(actual - target))}${actual > target ? "超過" : "下回る"}`;
-  };
-  return `<table class="money-scenarios">
-    <thead><tr><th scope="col">項目</th><th scope="col">理想額</th><th scope="col">上限額</th></tr></thead>
-    <tbody>
-      <tr><th scope="row">月のクレカ予算額</th>${cells(yen, "未設定")}</tr>
-      <tr><th scope="row">月のクレカ変動費</th>${cells((target) => plan ? signedYen(target - cardTotal) : "—")}</tr>
-      <tr><th scope="row">現金貯蓄<small>通常月の見込み</small></th>
-        ${cells((target) => plan ? signedYen(takeHome(plan.income) - bankTotal - target) : "—")}</tr>
-      <tr class="money-actual"><th scope="row">予算との差（実績）
-        <small>${latest && actual !== null ?
-          `<time datetime="${latest.month}">${monthLabel(latest.month)}</time> ・ ${latest.status === "provisional" ? "未確定" : "確定"}<br>${yen(actual)}` :
-          "引き落としの記録なし"}</small></th>${cells(difference)}</tr>
-    </tbody>
-  </table>`;
-}
-
 function cashflowPanel(plan: MoneyCashflowInput | undefined) {
   const groups = [
     { key: "bank", title: "毎月の銀行引き落とし", items: plan?.bank ?? [] },
@@ -244,6 +212,92 @@ function assetEditor(asset: MoneyAssetInput | undefined, today: string) {
   </details>`;
 }
 
+function creditBudgetEditor(budget: { ideal: number | null; limit: number | null } | undefined) {
+  return `<details><summary>${budget ? "クレカ予算を編集" : "クレカ予算を設定"}</summary>
+    <form id="money-save-budget">
+      <div class="row">
+        <label>理想額（円）${inputYen("ideal", budget?.ideal ?? null)}</label>
+        <label>上限額（円）${inputYen("limit", budget?.limit ?? null)}</label>
+      </div>
+      <p class="dash-note">カードの支払い枠です。家計配分の固定費や生活費に重ねて加算しません。</p>
+      <button class="primary">予算を保存</button>
+    </form>
+  </details>`;
+}
+
+function planPanel(plan: MoneyPlanInput, budget: { ideal: number | null; limit: number | null } | undefined, reduction = 0) {
+  const annual = total(plan.annual);
+  // Reserve enough whole ¥1,000 units each month to cover the annual budget.
+  // The annual limit itself remains unchanged; the reserve is a planning aid.
+  const average = Math.ceil(annual / 12000) * 1000;
+  const monthlyUnits = average / 1000;
+  const monthlyAnnual = annual > 0 ? plan.annual.map((item, index) => {
+    const exact = monthlyUnits * item.yen / annual;
+    return { ...item, index, units: Math.floor(exact), remainder: exact - Math.floor(exact) };
+  }) : plan.annual.map((item, index) => ({ ...item, index, units: 0, remainder: 0 }));
+  let unassigned = monthlyUnits - monthlyAnnual.reduce((sum, item) => sum + item.units, 0);
+  for (const item of [...monthlyAnnual].sort((a, b) => b.remainder - a.remainder || a.index - b.index)) {
+    if (unassigned <= 0) break;
+    item.units++;
+    unassigned--;
+  }
+  const monthlyAmounts = monthlyAnnual.map(item => item.units * 1000);
+  const fixed = total(plan.fixed) - reduction;
+  const living = total(plan.variable);
+  const saving = total(plan.saving);
+  const reserve = plan.income - fixed - living - average - saving;
+  const parts = [fixed, living, average, saving, reserve].map(value => Math.max(0, value));
+  const partsTotal = parts.reduce((sum, value) => sum + value, 0);
+  let position = 0;
+  const strip = parts.map((value, index) => {
+    const width = partsTotal ? value / partsTotal * 100 : 0;
+    const segment = `<rect class="part-${index}" x="${position}" y="0" width="${width}" height="12"/>`;
+    position += width;
+    return segment;
+  }).join("");
+  const largest = Math.max(1, ...plan.annual.map(item => item.yen));
+  const group = (label: string, value: number, lines: MoneyPlanInput["fixed"], color: string) =>
+    `<details class="allocation">
+      <summary><span class="plan-dot ${color}"></span>${label}<b>${yen(value)}</b></summary>
+      <dl>${lines.map(line => `<div><dt>${esc(line.label)}</dt><dd>${yen(line.yen)}</dd></div>`).join("")}</dl>
+    </details>`;
+  return `<div class="plan-grid" aria-label="${plan.year}年の特別費予算">
+    <section class="card">
+      <h2>${plan.year}年の特別費予算</h2>
+      <p class="dash-note">買い物・趣味・学習など、家計全体の年間支出とは別に管理する予算です。</p>
+      <div class="plan-figures">
+        <div class="plan-figure"><strong>${yen(annual)}</strong><span>年間の上限額</span></div>
+        <div class="plan-figure"><strong>${yen(average)}</strong><span>月の確保額</span></div>
+      </div>
+      <div class="plan-line plan-label"><span>項目</span><span>年間上限</span><span>月の確保額</span></div>
+      ${plan.annual.map(({label, yen: amount}, index) => `
+        <div class="plan-line"><span>${esc(label)}<meter aria-label="${esc(label)}の年間予算（円）" min="0" max="${largest}" value="${amount}"></meter></span>
+          <b>${currency.format(amount)}円</b><span>${currency.format(monthlyAmounts[index])}円</span></div>`).join("")}
+      <div class="plan-line plan-total"><span>合計</span><b>${currency.format(annual)}円</b><b>${currency.format(monthlyAmounts.reduce((sum, amount) => sum + amount, 0))}円</b></div>
+      <p class="dash-note">月の確保額は年額を千円単位で切り上げて配分した目安です。実際に使える上限は年間上限のままです。</p>
+    </section>
+    <section class="card">
+      <h2>通常月の内訳</h2>
+      <div class="plan-figure"><strong>${yen(plan.income)}</strong><span>${plan.fromMonth}月以降・交通費を除く</span></div>
+      ${plan.reductions.length ? `<select aria-label="支払い状況別の予算" id="plan-period">
+        <option value="0">通常月（分割払い中）</option>
+        ${plan.reductions.map(line => `<option value="${line.yen}" ${reduction === line.yen ? "selected" : ""}>${esc(line.label)}</option>`).join("")}
+      </select>` : ""}
+      <svg class="plan-strip" viewBox="0 0 100 12" role="img" aria-label="固定費 ${yen(fixed)}、生活費（変動費） ${yen(living)}、特別費の積立 ${yen(average)}、貯蓄・投資 ${yen(saving)}、予備費 ${yen(Math.max(0,reserve))}">
+        <title>家計配分の内訳</title>${strip}
+      </svg>
+      ${group("固定費",fixed,[...plan.fixed,...(reduction ? [{label:"完済による減額（見込み）",yen:-reduction}] : [])],"part-0")}
+      ${group("生活費（変動費）",living,plan.variable,"part-1")}
+      ${group("特別費の積立",average,monthlyAnnual.map((item,index)=>({label:item.label,yen:monthlyAmounts[index]})),"part-2")}
+      ${group("貯蓄・投資",saving,plan.saving,"part-3")}
+      <div class="plan-reserve" role="status"><span>${reserve < 0 ? "予算超過" : "予備費"}</span><strong>${yen(Math.abs(reserve))}</strong></div>
+      <p class="dash-note">各項目を開くと、毎月の内訳が見られます。</p>
+      <p class="plan-target">${plan.fromMonth}〜12月の貯蓄・投資目標 <b>${yen(saving * (13-plan.fromMonth))}</b></p>
+      ${creditBudgetEditor(budget)}
+    </section>
+  </div>`;
+}
+
 export function createMoney({ rows, screen, save }: ViewContext) {
   let selected = "";
 
@@ -322,11 +376,10 @@ export function createMoney({ rows, screen, save }: ViewContext) {
       const data = monthly.get(month);
       return { month, data, amount: data && total(data.cards) };
     }).reverse();
+    const plan = history.find(row => row.kind === "money-plan");
     const goal = history.find((row) => row.kind === "money-goal");
     const assets = history.filter((row) => row.kind === "money-assets")
       .sort((a, b) => b.checkedOn.localeCompare(a.checkedOn))[0];
-    const latestMonth = [...monthly.keys()].sort().at(-1);
-    const latest = latestMonth ? monthly.get(latestMonth) : undefined;
     const amount = snapshot && total(snapshot.cards);
     const status = (record: MoneyMonthInput) => record.status === "confirmed" ? "確定" : "未確定";
     screen(`<section class="money-view">
@@ -343,7 +396,7 @@ export function createMoney({ rows, screen, save }: ViewContext) {
         ${goalEditor(goal, today)}
       </section>
       <section class="card" aria-labelledby="money-asset-title">
-        <h2 id="money-asset-title">資産</h2>
+        <h2 id="money-asset-title">資産残高</h2>
         ${assets ? `<p class="dash-note"><time datetime="${assets.checkedOn}">${assets.checkedOn}</time> 確認 ・ ${sources[assets.source]}</p>
         <dl class="money-budget money-metrics">
           <div><dt>総資産</dt><dd><strong>${yen(assets.total)}</strong>${goal ? `<small>MUST ${Math.round(assets.total / goal.assetMust * 100)}% ・ WANT ${Math.round(assets.total / goal.assetWant * 100)}%</small>` : ""}</dd></div>
@@ -388,22 +441,25 @@ export function createMoney({ rows, screen, save }: ViewContext) {
         </details>
       </section>
       <section class="card" aria-labelledby="money-budget-title">
-        <h2 id="money-budget-title">予算と通常月の収支見込み</h2>
-        ${budgetForecast(cashflow, budget, latest)}
-        <details><summary>予算を編集</summary>
-          <form id="money-save-budget">
-            <div class="row">
-              <label>理想額（円）${inputYen("ideal", budget?.ideal ?? null)}</label>
-              <label>上限額（円）${inputYen("limit", budget?.limit ?? null)}</label>
-            </div>
-            <p class="dash-note">すべての月の比較に使います。空欄の項目は未設定になります。</p>
-            <button class="primary">予算を保存</button>
-          </form>
-        </details>
+        <h2 id="money-budget-title">毎月の家計配分</h2>
         ${cashflowPanel(cashflow)}
+        ${plan ? planPanel(plan, budget) : creditBudgetEditor(budget)}
       </section>
       </div>
     </section>`);
+    if (plan) {
+      const panel = element(".plan-grid");
+      panel.onchange = event => {
+        const select = event.target;
+        if (!(select instanceof HTMLSelectElement)) return;
+        const expanded = [...panel.querySelectorAll("details")].map(item => item.open);
+        const template = document.createElement("template");
+        template.innerHTML = planPanel(plan, budget, Number(select.value));
+        panel.replaceChildren(...template.content.firstElementChild!.children);
+        panel.querySelectorAll("details").forEach((item, i) => item.open = expanded[i]);
+        element("#plan-period").focus({preventScroll:true});
+      };
+    }
     const month = element<HTMLInputElement>("#money-month");
     month.onchange = () => {
       if (month.reportValidity() && /^\d{4}-(0[1-9]|1[0-2])$/.test(month.value) &&

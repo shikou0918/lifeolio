@@ -263,9 +263,10 @@ export function createStudy({
   }
 
   function sequenceMap(d: FlowDiagram) {
-    const { left, right, messages } = d.sequence!;
+    const { left, right, messages, applications } = d.sequence!;
     const nodes = d.groups.flatMap((group) => group.nodes);
-    let height = 66;
+    const transportTop = applications ? 90 : 14;
+    let height = transportTop + 52;
     const lanes = messages.map((message, index) => {
       const top = height;
       height += message.phase ? 79 : 53;
@@ -278,17 +279,37 @@ export function createStudy({
           <path d="${path}" marker-end="url(#sequence-tip)"/>
         </g>`;
     });
-    return `<p class="exchange-scroll-hint">スマートフォンでは図の中を横にスクロールできます。</p>
+    const layers = applications ? `<section aria-label="アプリとOSの役割">
+      <div class="sequence-layers">${[left, right].map((id, i) => {
+        const app = nodes.find((node) => node.id === applications[i]);
+        const transport = nodes.find((node) => node.id === id);
+        return `<div>
+          <strong>${esc(app?.label)}</strong>
+          <p>${esc(app?.detail)}</p>
+          <small><span aria-hidden="true">↕</span> 同じ端末内のソケット</small>
+          <strong>${esc(transport?.label)}</strong>
+          <p>${esc(transport?.detail)}</p>
+        </div>`;
+      }).join("")}</div>
+      <p class="dash-note">下の横矢印は、両側のTCP実装の間を流れるセグメントです。</p>
+    </section>` : "";
+    return `${layers}<p class="exchange-scroll-hint">スマートフォンでは図の中を横にスクロールできます。</p>
       <div class="exchange-scroll" tabindex="0" role="region" aria-label="TCPセグメントの時系列">
       <svg class="exchange-map sequence-map" viewBox="0 0 640 ${height}" role="img" aria-labelledby="sequence-title sequence-desc">
         <title id="sequence-title">接続確立と双方向のデータ転送</title>
-        <desc id="sequence-desc">${esc(d.frames.map((frame) => frame.detail).join(" "))}</desc>
+        <desc id="sequence-desc">${applications ? "アプリとOSは縦のソケットでつながり、横矢印はOS間のTCPセグメントを表します。 " : ""}${esc(d.frames.map((frame) => frame.detail).join(" "))}</desc>
         <defs><marker id="sequence-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path fill="#35678a" d="M0 0L8 4L0 8Z"/></marker></defs>
-        <path class="exchange-tree" stroke-dasharray="4 4" d="M92 54 V${height - 5} M548 54 V${height - 5}"/>
+        <path class="exchange-tree" stroke-dasharray="4 4" d="M92 ${transportTop + 40} V${height - 5} M548 ${transportTop + 40} V${height - 5}"/>
         ${[left, right].map((id, index) => {
           const x = index === 0 ? 92 : 548;
-          return `<g class="exchange-node"><rect x="${x - 76}" y="14" width="152" height="40" rx="8"/>
-          <text x="${x}" y="39" text-anchor="middle">${esc(nodes.find((node) => node.id === id)?.label)}</text></g>`;
+          const app = applications && nodes.find((node) => node.id === applications[index]);
+          return `${app ? `<g class="exchange-node sequence-app">
+            <rect x="${x - 76}" y="14" width="152" height="36" rx="8"/>
+            <text x="${x}" y="37" text-anchor="middle">${esc(app.label)}</text>
+            <text class="exchange-detail" x="${x}" y="74" text-anchor="middle">↕ ソケット</text>
+          </g>` : ""}
+          <g class="exchange-node"><rect x="${x - 76}" y="${transportTop}" width="152" height="40" rx="8"/>
+          <text x="${x}" y="${transportTop + 25}" text-anchor="middle">${esc(nodes.find((node) => node.id === id)?.label)}</text></g>`;
         }).join("")}
         ${lanes.join("")}
       </svg></div>`;

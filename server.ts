@@ -53,6 +53,7 @@ const files: Record<string, string> = {
   "/library.js": "dist/learning/library.js",
   "/coach.js": "dist/learning/coach.js",
   "/roadmap.js": "dist/learning/roadmap.js",
+  "/timer.js": "dist/learning/timer.js",
   "/manual-study.js": "dist/learning/manual-study.js",
   "/money.js": "dist/learning/money.js",
   "/study.js": "dist/learning/study.js",
@@ -219,8 +220,9 @@ createServer(async (req, res) => {
     if (route === "/generate" && ai && isQuestion(input))
       return send(200, await generate(input));
     if (route === "/timer" && store.kind === "local") {
-      if (input.action === "status") return send(200, store.timerStatus(user));
-      return send(410, { message: "学習タイマーの提供は終了しました。" });
+      if (!["status", "start", "pause", "resume", "finish", "discard"].includes(String(input.action))) return send(400, {});
+      const result = store.timer(user, input);
+      return result ? send(200, result) : send(409, {});
     }
     if (route === "/list") return send(200, await store.list(user));
     if (route === "/save" && isEntry(input)) {

@@ -29,12 +29,16 @@ export function savedLessons(rows: Entry[]): Lesson[] {
     .map((row) => {
       const revision = current.get(row.id);
       const previousId = merged.get(row.id);
+      const renamed = revisions.find((r) => r.rename === true &&
+        r.revisionOf === row.id && r.chapter === row.chapter);
+      const title = renamed ? { theme: renamed.theme } : {};
+
       if (revision && previousId) {
         const { theme, question, body, quiz, answer, note, diagram } = revision;
-        return { ...row, theme, question, body, quiz, answer, note, diagram, previousIds: [previousId] };
+        return { ...row, theme, question, body, quiz, answer, note, diagram, ...title, previousIds: [previousId] };
       }
       return revision
-        ? { ...row, diagram: revision.diagram, ...(revision.note === undefined ? {} : { note: revision.note }) }
+        ? { ...row, ...title, diagram: revision.diagram, ...(revision.note === undefined ? {} : { note: revision.note }) }
         : row;
     })
     .sort((a, b) => b.time - a.time);

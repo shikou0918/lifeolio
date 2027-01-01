@@ -64,6 +64,10 @@ test("Structured diagram revisions preserve the original lesson identity", () =>
   assert.equal(flow({ ...flowFixture, frames: [{ title: "bad", detail: "bad", active: ["other"] }, flowFixture.frames[1]] }), false);
   const original = { id: crypto.randomUUID(), kind: "lesson", time: Date.now(), theme: "original", chapter: "a", diagram: { type: "dns" } };
   const revision = { ...original, id: crypto.randomUUID(), time: original.time + 1, revisionOf: original.id, theme: "ignored", diagram: flowFixture };
+  const renamed = { ...revision, rename: true, theme: "改訂タイトル" };
+  const diagramOnly = { ...revision, id: crypto.randomUUID(), time: revision.time + 1 };
+  assert.equal(savedLessons([original, renamed, diagramOnly])[0].theme, "改訂タイトル");
+  assert.equal(savedLessons([original, renamed])[0].id, original.id);
   assert.deepEqual(savedLessons([original, revision]), [{ ...original, diagram: flowFixture }]);
   const overview = ["App → OS → DNS", "DNS → OS → App"];
   const updatedDiagram = { ...flowFixture, overview };

@@ -5,6 +5,7 @@ import { examples } from "./examples.js";
 import { searchIndex, searchLibrary } from "./library.js";
 import { createMoney } from "./money.js";
 import { readingRoadmap } from "./roadmap.js";
+import { createTimer } from "./timer.js";
 import { readManualStudy } from "./manual-study.js";
 import { createStudy } from "./study.js";
 import type { Config, Entry, EntryInput, ViewContext } from "./types.js";
@@ -18,6 +19,15 @@ let searchQuery = "";
 let searchBook = "";
 let searchOrigin = "#shelf";
 
+const timer = createTimer({
+  async reloadRows() {
+    const seq = ++latest;
+    const updated = await api("list");
+    if (seq !== latest) return;
+    rows = updated;
+    if (/^#(book\/|review$)/.test(location.hash)) route();
+  },
+});
 const context: ViewContext = { rows: () => rows, screen, go, run, save };
 const money = createMoney(context);
 const study = createStudy({ ...context, cloud: () => config.cloud });
@@ -136,6 +146,7 @@ function screen(html: string) {
   fail("");
   view.innerHTML = html;
   element("#notice").textContent = "";
+  timer.render();
 }
 function login() {
   screen(`<div class="card"><div class="tag">LEARNING</div><h1>今日の疑問を、明日の理解に。</h1>
@@ -180,7 +191,7 @@ async function run(fn: () => void | Promise<void>) {
 document.addEventListener("click", (e) => {
   const button =
     e.target instanceof Element ? e.target.closest("button") : null;
-  if (!button || (button.form && !button.dataset.action)) return;
+  if (!button || button.hasAttribute("data-timer-action") || (button.form && !button.dataset.action)) return;
   e.preventDefault();
   run(async () => {
     const { action, open } = button.dataset;
@@ -245,6 +256,9 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
 if (location.hash === "#search") view.innerHTML = '<p role="status">本棚を読み込んでいます…</p>';
 run(async () => {
   config = await api("config");
-  if (config.signed) await refresh();
+  if (config.signed) {
+    await refresh();
+    if (!config.cloud) timer.enable();
+  }
   else login();
 });

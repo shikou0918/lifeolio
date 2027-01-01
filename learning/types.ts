@@ -38,6 +38,7 @@ export type FlowDiagram = {
   sequence?: {
     left: string;
     right: string;
+    applications?: [string, string];
     messages: { from: "left" | "right"; label: string; phase?: string }[];
   };
   overview?: string[];
@@ -72,7 +73,7 @@ export type Question = {
   note: string;
 };
 export type LessonInput = Question &
-  LessonContent & { kind: "lesson"; chapter?: string; revisionOf?: string; mergedFrom?: string };
+  LessonContent & { kind: "lesson"; chapter?: string; revisionOf?: string; mergedFrom?: string; rename?: true };
 export type Lesson = LessonInput & Stored & { previousIds?: string[] };
 export type CardDebit = { card: string; yen: number };
 export type MoneyMonthInput = {
@@ -108,6 +109,18 @@ export type MoneyAssetInput = {
   pension: number;
   cashPartialAsOf?: string;
 };
+type BudgetLine = { label: string; yen: number };
+export type MoneyPlanInput = {
+  kind: "money-plan";
+  year: number;
+  fromMonth: number;
+  income: number;
+  annual: BudgetLine[];
+  fixed: BudgetLine[];
+  variable: BudgetLine[];
+  saving: BudgetLine[];
+  reductions: BudgetLine[];
+};
 export type MoneyCashflowInput = {
   kind: "money-cashflow";
   bank: { label: string; yen: number }[];
@@ -116,7 +129,7 @@ export type MoneyCashflowInput = {
   overrides: { month: string; yen: number }[];
 };
 export type EntryInput =
-  BookInput | ChapterInput | CoverInput | StudyInput | RestInput | LessonInput | SessionInput | ReadingPlanInput | CoachAdviceInput | MoneyMonthInput | MoneyBudgetInput | MoneyGoalInput | MoneyAssetInput | MoneyCashflowInput;
+  BookInput | ChapterInput | CoverInput | StudyInput | RestInput | LessonInput | SessionInput | ReadingPlanInput | CoachAdviceInput | MoneyMonthInput | MoneyBudgetInput | MoneyGoalInput | MoneyAssetInput | MoneyCashflowInput | MoneyPlanInput;
 export type Entry = EntryInput & Stored;
 
 export type Chapter = {

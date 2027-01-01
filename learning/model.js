@@ -91,6 +91,9 @@ export function flow(d) {
     if (d.exchanges !== undefined || !sequence ||
         ![sequence.left, sequence.right].every((id) => ids.has(id)) ||
         sequence.left === sequence.right ||
+        (sequence.applications !== undefined && (!Array.isArray(sequence.applications) ||
+          sequence.applications.length !== 2 || !sequence.applications.every((id) => ids.has(id)) ||
+          new Set([sequence.left, sequence.right, ...sequence.applications]).size !== 4)) ||
         !Array.isArray(sequence.messages) || sequence.messages.length !== d.frames.length ||
         !sequence.messages.every((message) => message &&
           ["left", "right"].includes(message.from) && nonempty(message.label, 64) &&
@@ -152,12 +155,19 @@ export const jstDate = (time = Date.now()) =>
 export function validMoney(e, today = jstDate()) {
   const hasOnly = (value, fields) => Object.keys(value).every((key) => fields.includes(key));
   const yen = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 999999999;
-  if (e.kind === "money-cashflow") {
+  if (e.kind === "money-cashflow" || e.kind === "money-plan") {
     const month = (value) => typeof value === "string" && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value);
     const costs = (items) => Array.isArray(items) && items.length <= 12 &&
       items.every((item) => item && hasOnly(item, ["label", "yen"]) &&
         str(item.label, 50) && item.label.trim() === item.label && item.label.length > 0 && yen(item.yen)) &&
       new Set(items.map((item) => item.label.normalize("NFKC").toLowerCase())).size === items.length;
+    if (e.kind === "money-plan") {
+      return hasOnly(e, ["kind", "id", "time", "year", "fromMonth", "income", "annual", "fixed", "variable", "saving", "reductions"]) &&
+        Number.isInteger(e.year) && e.year >= 1900 && e.year <= 9999 &&
+        Number.isInteger(e.fromMonth) && e.fromMonth >= 1 && e.fromMonth <= 12 &&
+        yen(e.income) && e.income > 0 && [e.annual, e.fixed, e.variable, e.saving, e.reductions].every(costs) &&
+        e.annual.length > 0 && e.reductions.every(item => item.yen <= e.fixed.reduce((sum, line) => sum + line.yen, 0));
+    }
     return hasOnly(e, ["kind", "id", "time", "bank", "card", "income", "overrides"]) &&
       costs(e.bank) && costs(e.card) && e.income && hasOnly(e.income, ["from", "yen", "commuteYen"]) &&
       (e.income.commuteYen === undefined || yen(e.income.commuteYen)) &&
@@ -208,7 +218,7 @@ export function valid(e) {
     Math.abs(Date.now() - e.time) > 86400000
   )
     return false;
-  if (["money-month", "money-budget", "money-goal", "money-assets", "money-cashflow"].includes(e.kind)) return validMoney(e);
+  if (["money-month", "money-budget", "money-goal", "money-assets", "money-cashflow", "money-plan"].includes(e.kind)) return validMoney(e);
   if (e.kind === "cover")
     return str(e.parent, 36) && (e.cover === "" || coverOK(e.cover));
   if (e.kind === "book" && e.cover !== undefined && !coverOK(e.cover))
@@ -232,6 +242,7 @@ export function valid(e) {
       Number.isInteger(e.studyDay) && e.studyDay <= day(Date.now()) && e.studyDay >= day(Date.now()) - 365;
   if (e.kind === "lesson")
     return source(e) && lesson(e) && typeof e.sample === "boolean" &&
+      (e.rename === undefined || (e.rename === true && uuid(e.revisionOf))) &&
       (e.mergedFrom === undefined || (uuid(e.mergedFrom) && uuid(e.revisionOf) &&
         uuid(e.chapter) && e.mergedFrom !== e.revisionOf && e.mergedFrom !== e.id)) &&
       (e.revisionOf === undefined ||
