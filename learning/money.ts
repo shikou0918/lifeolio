@@ -179,6 +179,44 @@ function cashflowPanel(plan: MoneyCashflowInput | undefined) {
   </div>`;
 }
 
+function planItemRow(key: string, index: number, item?: { label: string; yen: number }) {
+  return `<div class="money-plan-row plan-item-row" data-plan-row>
+    <label>項目名<input name="${key}-label" maxlength="50" value="${esc(item?.label ?? "")}"></label>
+    <label>金額（円）${inputYen(key + "-yen", item?.yen ?? null)}</label>
+    <button type="button" data-plan-remove aria-label="項目${index + 1}を削除">削除</button>
+  </div>`;
+}
+
+function planItemFields(key: string, legend: string, items: { label: string; yen: number }[]) {
+  const count = Math.min(12, Math.max(1, items.length + 1));
+  return `<fieldset class="money-plan-fields"><legend>${legend}</legend>
+    <div class="money-plan-rows">${Array.from({length: count}, (_, index) => planItemRow(key, index, items[index])).join("")}</div>
+    <button type="button" data-plan-add="${key}" ${count >= 12 ? "disabled" : ""}>＋項目を追加</button>
+  </fieldset>`;
+}
+
+function moneyPlanEditor(plan: MoneyPlanInput | undefined, cashflow: MoneyCashflowInput | undefined) {
+  const currentMonth = jstDate().slice(0, 7);
+  const from = cashflow?.income.from ?? `${plan?.year ?? currentMonth.slice(0,4)}-${String(plan?.fromMonth ?? Number(currentMonth.slice(5,7))).padStart(2,"0")}`;
+  const amount = cashflow ? takeHome(cashflow.income) : plan?.income ?? null;
+  return `<details class="money-plan-editor"><summary>${plan ? "家計配分の項目を編集" : "家計配分を登録"}</summary>
+    <form id="money-save-plan">
+      <div class="money-plan-row">
+        <label>予算の対象年<input name="year" type="number" min="1900" max="9999" required value="${plan?.year ?? currentMonth.slice(0,4)}"></label>
+        ${!cashflow ? `<label>通常月の手取り見込み（円）${inputYen("income", amount, true)}</label>` : ""}
+      </div>
+      ${cashflow ? `<p class="dash-note">通常月の開始月と手取りは、銀行・カード引落と手取りの明細から反映しています。</p>` : `<label>通常月の開始月<input name="income-from" type="month" required value="${from}"></label>`}
+      ${planItemFields("annual", "年間の特別費", plan?.annual ?? [])}
+      ${planItemFields("fixed", "毎月の固定費", plan?.fixed ?? [])}
+      ${planItemFields("variable", "毎月の生活費・変動費", plan?.variable ?? [])}
+      ${planItemFields("saving", "毎月の貯蓄・投資", plan?.saving ?? [])}
+      ${planItemFields("reductions", "完済後の固定費減額", plan?.reductions ?? [])}
+      <p class="dash-note">項目を空欄にして保存すると現在の配分から外れます。過去の記録は履歴に残ります。</p>
+      <button class="primary">家計配分を保存</button>
+    </form>
+  </details>`;
+}
+
 function goalEditor(goal: MoneyGoalInput | undefined, today: string) {
   return `<details><summary>${goal ? "目標を編集" : "目標を登録"}</summary>
     <form id="money-save-goal">
@@ -227,25 +265,32 @@ function creditBudgetEditor(budget: { ideal: number | null; limit: number | null
 
 const monthlySpecialReserve = (plan: MoneyPlanInput) => Math.ceil(total(plan.annual) / 12000) * 1000;
 const isSavingsLine = (label: string) => /積立|貯蓄|貯金|投資|NISA|iDeCo/i.test(label);
-const investmentKind = (label: string) => /NISA/i.test(label) ? "NISA" : /iDeCo/i.test(label) ? "iDeCo" : undefined;
+const budgetKey = (label: string) => label.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
 
 function fixedPaymentSplit(plan: MoneyPlanInput | undefined, cashflow: MoneyCashflowInput | undefined) {
   if (!plan || !cashflow) return undefined;
-  const paymentItems = [...cashflow.bank, ...cashflow.card];
-  const investmentLines = paymentItems.filter(item => investmentKind(item.label));
-  const savingInvestments = plan.saving.filter(item => investmentKind(item.label));
-  const kinds = new Set([...investmentLines, ...savingInvestments].map(item => investmentKind(item.label)));
-  for (const kind of kinds) {
-    const paid = total(investmentLines.filter(item => investmentKind(item.label) === kind));
-    const saved = total(savingInvestments.filter(item => investmentKind(item.label) === kind));
-    if (paid !== saved) return undefined;
+  const paymentItems = [
+    ...cashflow.bank.map(item => ({...item, method:"bank" as const})),
+    ...cashflow.card.map(item => ({...item, method:"card" as const})),
+  ];
+  const investmentLines: typeof paymentItems = [];
+  for (const saving of plan.saving) {
+    const matches = paymentItems.filter(item => budgetKey(item.label) === budgetKey(saving.label));
+    if (matches.length > 1) return undefined;
+    if (matches.length === 1) {
+      if (matches[0].yen !== saving.yen) return undefined;
+      investmentLines.push(matches[0]);
+    }
   }
-  const bankInvestments = total(cashflow.bank.filter(item => investmentKind(item.label)));
-  const cardInvestments = total(cashflow.card.filter(item => investmentKind(item.label)));
+  if (paymentItems.some(item => isSavingsLine(item.label) && !investmentLines.includes(item))) return undefined;
+  const bankInvestmentLines = investmentLines.filter(item => item.method === "bank");
+  const cardInvestmentLines = investmentLines.filter(item => item.method === "card");
+  const bankInvestments = total(bankInvestmentLines);
+  const cardInvestments = total(cardInvestmentLines);
   const bankFixed = total(cashflow.bank) - bankInvestments;
   const cardFixed = total(cashflow.card) - cardInvestments;
   if (bankFixed + cardFixed !== total(plan.fixed)) return undefined;
-  return { bankFixed, cardFixed, bankTotal: total(cashflow.bank), cardTotal: total(cashflow.card), bankInvestments, cardInvestments };
+  return { bankFixed, cardFixed, bankTotal: total(cashflow.bank), cardTotal: total(cashflow.card), bankInvestmentLines, cardInvestmentLines };
 }
 
 function creditInvoiceForecast(
@@ -377,9 +422,9 @@ function planPanel(
       ],paymentSplit ? `<section class="allocation-payment-reference" aria-label="支払方法別の固定費確認">
         <h4>支払方法別の固定費小計</h4>
         <div><b>銀行引落の固定費</b><strong>${yen(paymentSplit.bankFixed)}</strong>
-          <small>銀行引落総額 ${yen(paymentSplit.bankTotal)}${paymentSplit.bankInvestments ? `（うち投資 ${yen(paymentSplit.bankInvestments)}）` : ""}</small></div>
+          <small>銀行引落総額 ${yen(paymentSplit.bankTotal)}${paymentSplit.bankInvestmentLines.length ? `（うち ${paymentSplit.bankInvestmentLines.map(line => `${esc(line.label)} ${yen(line.yen)}`).join("・")}）` : ""}</small></div>
         <div><b>クレカ引落の固定費</b><strong>${yen(paymentSplit.cardFixed)}</strong>
-          <small>クレカ固定引落総額 ${yen(paymentSplit.cardTotal)}${paymentSplit.cardInvestments ? `（うち投資 ${yen(paymentSplit.cardInvestments)}）` : ""}</small></div>
+          <small>クレカ固定引落総額 ${yen(paymentSplit.cardTotal)}${paymentSplit.cardInvestmentLines.length ? `（うち ${paymentSplit.cardInvestmentLines.map(line => `${esc(line.label)} ${yen(line.yen)}`).join("・")}）` : ""}</small></div>
         <p>投資分は貯蓄・投資に計上し、固定費小計には含めていません。</p>
       </section>` : "<p class=\"allocation-split-note\">銀行・カード別の内訳は、引落明細と固定費合計が一致する場合に表示します。</p>")}
       ${group("生活費（変動費）",living,plan.variable)}
@@ -396,6 +441,7 @@ function planPanel(
       <p class="plan-target">${plan.fromMonth}〜12月の貯蓄・投資目標 <b>${yen(saving * (13-plan.fromMonth))}</b></p>` :
         `<p class="credit-unavailable">家計配分が未登録です。固定費・手取り見込みを設定すると、配分を表示できます。</p>`}
       ${cashflowPanel(cashflow)}
+      ${moneyPlanEditor(plan, cashflow)}
     </section>
     <section class="household-pane household-credit" aria-label="クレカ請求見込み">
       ${creditBudgetEditor(budget)}
@@ -634,6 +680,27 @@ export function createMoney({ rows, screen, save }: ViewContext) {
       element<HTMLButtonElement>("[data-money-add]").disabled = fields.children.length >= 30;
     };
     element<HTMLButtonElement>("[data-money-add]").disabled = (snapshot?.cards.length ?? 0) >= 30;
+    const planForm = element<HTMLFormElement>("#money-save-plan");
+    planForm.onclick = event => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest<HTMLButtonElement>("button[data-plan-add], button[data-plan-remove]");
+      if (!button) return;
+      event.stopPropagation();
+      const fieldset = button.closest("fieldset");
+      const rows = fieldset?.querySelector(".money-plan-rows");
+      if (!fieldset || !rows) return;
+      if (button.hasAttribute("data-plan-remove")) {
+        const row = button.closest("[data-plan-row]");
+        const next = row?.nextElementSibling ?? row?.previousElementSibling;
+        row?.remove();
+        (next?.querySelector<HTMLInputElement>("input") ?? fieldset.querySelector<HTMLButtonElement>("[data-plan-add]")!).focus();
+      } else if (rows.children.length < 12) {
+        rows.insertAdjacentHTML("beforeend", planItemRow(button.dataset.planAdd!, rows.children.length));
+        rows.lastElementChild?.querySelector<HTMLInputElement>("input")?.focus();
+      }
+      const addButton = fieldset.querySelector<HTMLButtonElement>("[data-plan-add]");
+      if (addButton) addButton.disabled = rows.children.length >= 12;
+    };
   }
 
   async function submit(form: HTMLFormElement) {
@@ -670,6 +737,32 @@ export function createMoney({ rows, screen, save }: ViewContext) {
       render("予算を保存しました。");
       return;
     }
+    if (form.id === "money-save-plan") {
+      const latestCashflow = rows().filter(row => row.kind === "money-cashflow")
+        .sort((a,b) => b.time - a.time || b.id.localeCompare(a.id))[0];
+      const readCosts = (key: string) => {
+        const labels = fields.getAll(key + "-label");
+        const amounts = fields.getAll(key + "-yen");
+        return labels.flatMap((raw, index) => {
+          const label = String(raw).trim();
+          const value = amounts[index];
+          if (!label && value === "") return [];
+          return [{label, yen: value === "" ? NaN : Number(value)}];
+        });
+      };
+      const from = latestCashflow?.income.from ?? String(fields.get("income-from"));
+      const data: MoneyPlanInput = {
+        kind: "money-plan", year: amount("year"),
+        fromMonth: Number(from.slice(5,7)),
+        income: latestCashflow ? takeHome(latestCashflow.income) : amount("income"),
+        annual: readCosts("annual"), fixed: readCosts("fixed"), variable: readCosts("variable"),
+        saving: readCosts("saving"), reductions: readCosts("reductions"),
+      };
+      if (!validMoney(data)) throw Error("各項目は名前と整数円をセットで入力してください。重複名、対象年、完済後の減額も確認してください。");
+      await save(form, data);
+      render("家計配分を保存しました。");
+      return;
+    }
     if (form.id === "money-save-cashflow") {
       function readItems(key: string) {
         const amounts = fields.getAll(key + "-yen");
@@ -692,6 +785,15 @@ export function createMoney({ rows, screen, save }: ViewContext) {
       if (!validMoney(data))
         throw Error("項目名または対象月と、整数円の金額を両方入力してください。重複する項目や月は一つにまとめてください。");
       await save(form, data);
+      const currentPlan = rows().filter(row => row.kind === "money-plan")
+        .sort((a,b) => b.time - a.time || b.id.localeCompare(a.id))[0];
+      if (currentPlan) {
+        const syncedIncome = takeHome(data.income);
+        const syncedMonth = Number(data.income.from.slice(5,7));
+        if (currentPlan.income !== syncedIncome || currentPlan.fromMonth !== syncedMonth) {
+          await save(form, {...currentPlan, income: syncedIncome, fromMonth: syncedMonth});
+        }
+      }
       render("固定費・手取り見込みを保存しました。");
       return;
     }

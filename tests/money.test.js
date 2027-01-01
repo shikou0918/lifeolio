@@ -24,6 +24,12 @@ test("月次記録の金額・対象期間・確定状況と予算の境界", ()
   assert.ok(validMoney({ kind: "money-budget", ideal: null, limit: 50 }, today));
 });
 
+test("家計配分は未登録項目と収入ゼロの状態から始められる", () => {
+  const plan = {kind:"money-plan",year:2031,fromMonth:1,income:0,annual:[],fixed:[],variable:[],saving:[],reductions:[]};
+  assert.ok(validMoney(plan));
+  assert.ok(!validMoney({...plan,annual:[{label:"",yen:0}]}));
+});
+
 test("カード月次APIと390px画面で予算・訂正・未取得を表示", async (t) => {
   const server = spawn(process.execPath, ["dist/server.js"], {
     env: { PATH: process.env.PATH, PORT: "0", TEST_DB: ":memory:" },
@@ -306,6 +312,7 @@ test("年間特別費が未登録でも家計配分内でクレカ予算を編�
   t.after(()=>server.kill());
   const [line] = await once(server.stdout,"data");
   const url = line.toString().trim().split(" ").at(-1);
+  const send = (route,data) => fetch(url+route,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
   const browser = await chromium.launch({channel:"chrome"});
   t.after(()=>browser.close());
   const page = await browser.newPage({viewport:{width:390,height:844},serviceWorkers:"block"});
@@ -326,6 +333,20 @@ test("年間特別費が未登録でも家計配分内でクレカ予算を編�
   await household.locator(".credit-forecast .credit-invoice-total").getByText("算出不可",{exact:true}).waitFor();
   assert.equal(await household.locator(".credit-scenario .is-unknown").count(),4);
   assert.equal(await household.locator(".credit-equation").count(),0);
+  const editor=household.locator(".money-plan-editor");
+  await editor.locator("summary").click();
+  assert.ok(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await editor.locator('[name="year"]').fill("2031");
+  await editor.locator('[name="income-from"]').fill("2031-01");
+  await editor.locator('[name="income"]').fill("0");
+  await editor.getByRole("button",{name:"家計配分を保存"}).click();
+  await page.getByText("家計配分を保存しました。",{exact:true}).waitFor();
+  const plans=(await (await send("/list",{})).json()).filter(row=>row.kind==="money-plan");
+  assert.equal(plans.length,1);
+  assert.equal(plans[0].income,0);
+  assert.deepEqual(plans[0].annual,[]);
+  assert.deepEqual(plans[0].fixed,[]);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 });
 
@@ -340,7 +361,7 @@ test("固定費を引落方法別に照合し投資と完済減額を二重計�
     id:crypto.randomUUID(),time:now,kind:"money-plan",year:2031,fromMonth:1,income:50000,
     annual:[{label:"合成特別費",yen:12000}],fixed:[{label:"合成固定費",yen:20000}],
     variable:[{label:"合成生活費",yen:10000}],
-    saving:[{label:"合成NISA積立",yen:5000},{label:"合成iDeCo積立",yen:3000},{label:"現金貯金",yen:6000}],
+    saving:[{label:"合成NISA",yen:5000},{label:"合成iDeCo",yen:3000},{label:"現金貯金",yen:6000}],
     reductions:[{label:"合成支払先不明の完済",yen:2000}],
   };
   const cashflow = {
@@ -362,8 +383,8 @@ test("固定費を引落方法別に照合し投資と完済減額を二重計�
   const reference=fixed.locator(".allocation-payment-reference");
   await reference.getByText("銀行引落の固定費",{exact:true}).waitFor();
   await reference.getByText("12,000 円",{exact:true}).waitFor();
-  await reference.getByText("銀行引落総額 15,000 円（うち投資 3,000 円）",{exact:true}).waitFor();
-  await reference.getByText("クレカ固定引落総額 13,000 円（うち投資 5,000 円）",{exact:true}).waitFor();
+  await reference.getByText("銀行引落総額 15,000 円（うち 合成iDeCo 3,000 円）",{exact:true}).waitFor();
+  await reference.getByText("クレカ固定引落総額 13,000 円（うち 合成NISA 5,000 円）",{exact:true}).waitFor();
   await reference.getByText("クレカ引落の固定費",{exact:true}).waitFor();
   await fixed.getByText("20,000 円",{exact:true}).first().waitFor();
   const savings=household.locator("details.allocation").nth(3);
@@ -384,5 +405,36 @@ test("固定費を引落方法別に照合し投資と完済減額を二重計�
   await mismatchFixed.locator("summary").click();
   await mismatchFixed.getByText("銀行・カード別の内訳は、引落明細と固定費合計が一致する場合に表示します。",{exact:true}).waitFor();
   assert.equal(await mismatchFixed.locator(".allocation-payment-reference").count(),0);
+  const editor=household.locator(".money-plan-editor");
+  await editor.locator("summary").click();
+  await editor.locator('[name="year"]').fill("2032");
+  await editor.locator('[name="annual-label"]').first().fill("合成年次費");
+  await editor.locator('[name="annual-yen"]').first().fill("18000");
+  await editor.locator('[name="fixed-label"]').first().fill("合成固定費改訂");
+  await editor.locator('[name="fixed-yen"]').first().fill("21000");
+  await editor.locator('[data-plan-add="fixed"]').click();
+  assert.equal(await editor.locator('[name="fixed-label"]').count(),3);
+  await editor.locator('[name="fixed-label"]').nth(2).fill("合成追加固定費");
+  await editor.locator('[name="fixed-yen"]').nth(2).fill("2000");
+  await editor.getByRole("button",{name:"家計配分を保存"}).click();
+  await page.getByText("家計配分を保存しました。",{exact:true}).waitFor();
+  const latestPlan=()=>send("/list",{}).then(response=>response.json()).then(list=>
+    list.filter(row=>row.kind==="money-plan").sort((a,b)=>b.time-a.time)[0]);
+  const editedPlan=await latestPlan();
+  assert.equal(editedPlan.year,2032);
+  assert.deepEqual(editedPlan.annual,[{label:"合成年次費",yen:18000}]);
+  assert.deepEqual(editedPlan.fixed,[{label:"合成固定費改訂",yen:21000},{label:"合成追加固定費",yen:2000}]);
+  await page.getByText("固定費・手取り見込みを編集",{exact:true}).click();
+  await page.locator('#money-save-cashflow [name="income-from"]').fill("2032-02");
+  await page.locator('#money-save-cashflow [name="income-yen"]').fill("56000");
+  await page.getByRole("button",{name:"固定費・手取り見込みを保存"}).click();
+  await page.getByText("固定費・手取り見込みを保存しました。",{exact:true}).waitFor();
+  const syncedPlan=await latestPlan();
+  assert.equal(syncedPlan.income,56000);
+  assert.equal(syncedPlan.fromMonth,2);
+  await page.setViewportSize({width:1200,height:900});
+  const desktopEditor=page.locator(".money-plan-editor");
+  await desktopEditor.locator("summary").click();
+  assert.ok(await desktopEditor.evaluate(el=>el.scrollWidth<=el.clientWidth));
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 });

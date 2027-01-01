@@ -165,8 +165,8 @@ export function validMoney(e, today = jstDate()) {
       return hasOnly(e, ["kind", "id", "time", "year", "fromMonth", "income", "annual", "fixed", "variable", "saving", "reductions"]) &&
         Number.isInteger(e.year) && e.year >= 1900 && e.year <= 9999 &&
         Number.isInteger(e.fromMonth) && e.fromMonth >= 1 && e.fromMonth <= 12 &&
-        yen(e.income) && e.income > 0 && [e.annual, e.fixed, e.variable, e.saving, e.reductions].every(costs) &&
-        e.annual.length > 0 && e.reductions.every(item => item.yen <= e.fixed.reduce((sum, line) => sum + line.yen, 0));
+        yen(e.income) && [e.annual, e.fixed, e.variable, e.saving, e.reductions].every(costs) &&
+        e.reductions.every(item => item.yen <= e.fixed.reduce((sum, line) => sum + line.yen, 0));
     }
     return hasOnly(e, ["kind", "id", "time", "bank", "card", "income", "overrides"]) &&
       costs(e.bank) && costs(e.card) && e.income && hasOnly(e.income, ["from", "yen", "commuteYen"]) &&
