@@ -11,7 +11,9 @@
     "build": "tsc",
     "prestart": "npm run build",
     "pretest": "npm run build",
-    "dev": "node scripts/dev.mjs"
+    "dev": "node scripts/dev.mjs",
+    "mock": "npm run build && node scripts/mock.mjs",
+    "mock:reset": "npm run build && node scripts/mock.mjs --reset"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.4",

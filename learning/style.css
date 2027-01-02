@@ -16,6 +16,16 @@
 body {
   line-height: 1.7;
 }
+.mock-banner {
+  margin: 0;
+  padding: 7px 16px;
+  background: #f4dfad;
+  color: #493516;
+  border-bottom: 1px solid #c59a4e;
+  text-align: center;
+  font-size: .9rem;
+  font-weight: 700;
+}
 header,
 main {
   width: min(900px, 92%);

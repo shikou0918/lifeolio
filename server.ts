@@ -137,7 +137,14 @@ createServer(async (req, res) => {
         }[f.split(".").pop() as "html" | "css" | "js" | "webmanifest" | "svg"] +
           "; charset=utf-8",
       );
-      return res.end(await readFile(f));
+      const body = await readFile(f);
+      if (route === "/" && process.env.LIFEOLIO_MOCK === "1") {
+        return res.end(body.toString("utf8").replace(
+          "<body>",
+          '<body><aside class="mock-banner" aria-label="検証環境">検証用・架空データ｜4175のローカルmock</aside>',
+        ));
+      }
+      return res.end(body);
     }
     const sid = req.headers.cookie?.match(/(?:^|; )life=([a-f0-9-]+)/)?.[1];
     const session = sid ? sessions.get(sid) : undefined;
